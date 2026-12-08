@@ -8,11 +8,14 @@ import {
   runDws,
   type DwsRunOptions,
 } from "./dingtalk-cli";
-import type {
-  DingTalkChatMode,
-  DingTalkConversation,
-  DingTalkInboundMessage,
-  DingTalkResourceRef,
+import {
+  dingtalkMentionLabels,
+  dingtalkSelfIds,
+  type DingTalkChatMode,
+  type DingTalkConversation,
+  type DingTalkInboundMessage,
+  type DingTalkMentionMember,
+  type DingTalkResourceRef,
 } from "./dingtalk-message";
 import type { DingTalkDownloadedFile, DingTalkDownloadType } from "./dingtalk-media";
 
@@ -59,6 +62,11 @@ export interface DingTalkUnread {
   mentioned?: boolean;
 }
 
+export interface DingTalkMemberPage {
+  items: DingTalkMentionMember[];
+  complete: boolean;
+}
+
 export interface DingTalkSendResult {
   /** openMessageId when dws reports one, else its openTaskId or our idempotency key. */
   message_id: string;
@@ -79,18 +87,25 @@ export interface DingTalkImClient {
   /**
    * Confirms one already-selected conversation. `+conversation-list` often has
    * only an id and a name, and `UNKNOWN_TYPE` is not a group. `singleChat: false`
-   * is the signal to read and send with `--group`.
+   * reads and sends with `--group`. `singleChat: true` without a peer still reads
+   * and sends with `--group <openConversationId>`. A known peer keeps `--user`.
    */
   conversationInfo?(conversationId: string): Promise<DingTalkConversation | undefined>;
   describeConversation(conversationId: string): DingTalkConversation | undefined;
+  /** Full member list. `complete: false` means names must not be turned into mentions. */
+  listChatMembers?(conversationId: string): Promise<DingTalkMemberPage>;
   sendText(input: {
     conversation_id: string;
     chat_mode?: DingTalkChatMode;
     peer_user_id?: string;
     text: string;
     idempotency_key?: string;
+    at_open_dingtalk_ids?: readonly string[];
+    at_all?: boolean;
   }): Promise<DingTalkSendResult>;
   selfUserId(): Promise<string | undefined>;
+  /** Every id dws uses for the logged-in user. Optional so older test doubles still work. */
+  selfIdentityIds?(): Promise<readonly string[]>;
   listUnread(): Promise<DingTalkUnread[]>;
   markRead(input: { conversation_id: string; message_id?: string }): Promise<void>;
   downloadResource?(input: DingTalkDownloadRequest): Promise<DingTalkDownloadedFile>;
@@ -106,7 +121,7 @@ export interface DingTalkDownloadRequest {
 
 export class DwsCliClient implements DingTalkImClient {
   private readonly known = new Map<string, DingTalkConversation>();
-  private selfId: string | undefined;
+  private selfIds: string[] | undefined;
 
   constructor(private readonly options: DwsRunOptions = {}) {}
 
@@ -178,12 +193,23 @@ export class DwsCliClient implements DingTalkImClient {
     return this.known.get(conversationId);
   }
 
+  async listChatMembers(conversationId: string): Promise<DingTalkMemberPage> {
+    const id = conversationId.trim();
+    const payload = await runDws(
+      ["chat", "+chat-members-list", "--group", id],
+      this.options,
+    );
+    return readChatMembers(payload);
+  }
+
   async sendText(input: {
     conversation_id: string;
     chat_mode?: DingTalkChatMode;
     peer_user_id?: string;
     text: string;
     idempotency_key?: string;
+    at_open_dingtalk_ids?: readonly string[];
+    at_all?: boolean;
   }): Promise<DingTalkSendResult> {
     const key = input.idempotency_key?.trim() || randomUUID();
     const args = [
@@ -194,29 +220,61 @@ export class DwsCliClient implements DingTalkImClient {
       ...this.routingArgs(input),
       "--text",
       input.text,
+      ...(input.at_open_dingtalk_ids?.length
+        ? ["--at-open-dingtalk-ids", input.at_open_dingtalk_ids.join(",")]
+        : []),
+      ...(input.at_all ? ["--at-all"] : []),
       "--idempotency-key",
       key,
+      "--ai-tag=false",
       "--yes",
     ];
     const payload = await runDws(args, this.options);
-    const messageId = findString(payload, ["openMessageId", "messageId", "msgId"]);
+    const taskId = findString(payload, ["openTaskId", "taskId"]);
+    const messageId = sentMessageId(payload, key, taskId)
+      ?? (taskId ? await this.messageIdForTask(taskId) : undefined);
     if (messageId) {
       return { message_id: messageId, channel_message_id: messageId };
     }
-    return { message_id: findString(payload, ["openTaskId", "taskId"]) ?? key };
+    return { message_id: taskId ?? key };
+  }
+
+  /** A send often returns only openTaskId. History uses openMessageId, so the two must be joined. */
+  private async messageIdForTask(taskId: string): Promise<string | undefined> {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const payload = await runDws(
+        ["chat", "+messages-query-send-status", "--open-task-id", taskId],
+        this.options,
+      );
+      const messageId = sentMessageId(payload, undefined, taskId);
+      if (messageId) {
+        return messageId;
+      }
+      const status = findString(payload, ["sendStatus"])?.toLowerCase();
+      if (!status || !PENDING_SEND_STATUS.has(status) || attempt === 3) {
+        return undefined;
+      }
+      await delay(200 * (attempt + 1));
+    }
+    return undefined;
   }
 
   async selfUserId(): Promise<string | undefined> {
-    if (this.selfId) {
-      return this.selfId;
+    const ids = await this.selfIdentityIds();
+    return ids[0];
+  }
+
+  async selfIdentityIds(): Promise<readonly string[]> {
+    if (this.selfIds) {
+      return this.selfIds;
     }
     try {
       const payload = await runDws(["contact", "user", "get-self"], this.options);
-      this.selfId = findString(payload, ["userId", "userid", "openDingTalkId"]);
-      return this.selfId;
+      this.selfIds = dingtalkSelfIds(payload);
     } catch {
-      return undefined;
+      this.selfIds = [];
     }
+    return this.selfIds;
   }
 
   async listUnread(): Promise<DingTalkUnread[]> {
@@ -297,12 +355,7 @@ export class DwsCliClient implements DingTalkImClient {
     const described = this.describeConversation(input.conversation_id);
     const chatMode = input.chat_mode ?? described?.chat_mode;
     const peerUserId = (input.peer_user_id ?? described?.peer_user_id)?.trim();
-    if (chatMode === "p2p") {
-      if (!peerUserId) {
-        throw new DingTalkCliError(
-          "Unsupported DingTalk direct conversation: missing recipient routing (peer user ID); cannot read history or send",
-        );
-      }
+    if (chatMode === "p2p" && peerUserId) {
       return ["--user", peerUserId];
     }
     return ["--group", input.conversation_id];
@@ -574,6 +627,50 @@ function conversationFromInfo(
   };
 }
 
+function readChatMembers(payload: unknown): DingTalkMemberPage {
+  const record = asRecord(payload) ?? {};
+  const rows = [...arrayRecords(record.users), ...arrayRecords(record.bots)];
+  const items: DingTalkMentionMember[] = [];
+  for (const row of rows) {
+    const id = stringValue(row.openDingtalkId)
+      ?? stringValue(row.openDingTalkId)
+      ?? stringValue(row.open_dingtalk_id);
+    if (!id) {
+      continue;
+    }
+    for (const name of dingtalkMentionLabels({
+      group_nick: stringValue(row.memberGroupNick),
+      nick: stringValue(row.nick),
+      member_nick: stringValue(row.memberNick),
+      name: stringValue(row.name),
+    })) {
+      items.push({ id, name });
+    }
+  }
+  return { items, complete: memberPageComplete(record) };
+}
+
+function memberPageComplete(record: Record<string, unknown>): boolean {
+  if (record.complete !== true || record.hasMore === true || record.partial === true) {
+    return false;
+  }
+  if (Array.isArray(record.failures) && record.failures.length > 0) {
+    return false;
+  }
+  const users = asRecord(asRecord(record.buckets)?.users);
+  return users?.complete !== false;
+}
+
+function arrayRecords(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.flatMap((entry) => {
+    const row = asRecord(entry);
+    return row ? [row] : [];
+  });
+}
+
 function readUnread(payload: unknown): DingTalkUnread[] {
   return collectRecords(payload, ["conversations", "items", "chats", "unread"]).flatMap((record) => {
     const conversationId = stringValue(record.openConversationId)
@@ -641,13 +738,49 @@ export function millisToIso(value: number): string {
   return new Date(value).toISOString();
 }
 
-function findString(payload: unknown, keys: string[]): string | undefined {
-  const found = walk(payload, keys, 0);
+const PENDING_SEND_STATUS = new Set([
+  "pending",
+  "processing",
+  "sending",
+  "queued",
+  "running",
+  "in_progress",
+]);
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** History rows use openMessageId. A task id or our idempotency key is not that id. */
+export function sentMessageId(
+  payload: unknown,
+  idempotencyKey: string | undefined,
+  taskId: string | undefined,
+): string | undefined {
+  const found = findString(payload, ["openMessageId", "messageId", "msgId"]);
+  if (!found || found === idempotencyKey || found === taskId) {
+    return undefined;
+  }
   return found;
 }
 
+function findString(payload: unknown, keys: string[]): string | undefined {
+  return walk(payload, keys, 0);
+}
+
 function walk(payload: unknown, keys: string[], depth: number): string | undefined {
-  if (depth > 4) {
+  if (depth > 8) {
+    return undefined;
+  }
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      const nested = walk(item, keys, depth + 1);
+      if (nested) {
+        return nested;
+      }
+    }
     return undefined;
   }
   const record = asRecord(payload);

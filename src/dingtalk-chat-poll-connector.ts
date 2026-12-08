@@ -15,6 +15,7 @@ import {
   dingtalkChannelMessageId,
   dingtalkConversationKind,
   dingtalkRecordExternalId,
+  isDingTalkSelfSender,
   type DingTalkChatMode,
   type DingTalkInboundMessage,
 } from "./dingtalk-message";
@@ -83,7 +84,7 @@ export class DingTalkChatPollConnector {
   private conversationName: string | undefined;
   private chatMode: DingTalkChatMode | undefined;
   private peerUserId: string | undefined;
-  private selfId: string | undefined;
+  private selfIds: ReadonlySet<string> | undefined;
 
   constructor(
     private readonly client: DingTalkImClient,
@@ -143,20 +144,29 @@ export class DingTalkChatPollConnector {
     if (described) {
       this.rememberConversation(described);
     }
-    if (!this.selfId) {
-      this.selfId = await this.client.selfUserId();
+    if (!this.selfIds) {
+      const listed = this.client.selfIdentityIds
+        ? await this.client.selfIdentityIds()
+        : [await this.client.selfUserId()].filter((id): id is string => Boolean(id?.trim()));
+      this.selfIds = new Set(listed.map((id) => id.trim()).filter((id) => id.length > 0));
     }
     if (needsLegacyRewrite(state)) {
       return this.pollLegacyRewrite(cursor?.value, state, ctx);
     }
-    if (options?.older === true) {
-      const anchor = anchorEdge(this.options.conversation_id, options);
-      return anchor
-        ? this.pollAnchored(cursor?.value, state, anchor, ctx)
-        : this.pollOlder(cursor?.value, state, ctx);
+    const anchor = options?.older === true
+      ? anchorEdge(this.options.conversation_id, options)
+      : undefined;
+    if (anchor) {
+      return this.pollAnchored(cursor?.value, state, anchor, ctx);
     }
+    // An unseen chat is seeded on the history lane (`older: true`). A cursor
+    // that only records history_done has never read a page, so walk that page
+    // before treating the backfill as finished.
     if (!state.live_seeded) {
       return this.pollSeed(cursor?.value, state, ctx);
+    }
+    if (options?.older === true) {
+      return this.pollOlder(cursor?.value, state, ctx);
     }
     if (options?.latest === true || state.head_ms === undefined) {
       return this.pollLatest(cursor?.value, state, ctx);
@@ -467,7 +477,7 @@ export class DingTalkChatPollConnector {
     operation: "create" | "revise" | "tombstone" = "create",
     externalId?: string,
   ): IngestBatch["records"][number] {
-    const self = this.selfId && message.sender_id === this.selfId;
+    const self = isDingTalkSelfSender(message.sender_id, [...(this.selfIds ?? [])]);
     const assistant = message.sender_type === "bot" || message.sender_type === "app";
     const chatMode = message.chat_mode ?? this.chatMode;
     const conversationKind = dingtalkConversationKind(chatMode);

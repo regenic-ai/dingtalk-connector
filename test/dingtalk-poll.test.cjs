@@ -149,6 +149,54 @@ describe("DingTalkChatPollConnector", () => {
     ]);
   });
 
+  it("seeds a history poll whose cursor never read a page", async () => {
+    const calls = [];
+    const connector = newConnector(fakeClient(calls));
+    const seeded = await connector.poll(
+      { value: JSON.stringify({ history_done: true, ids: "conversation" }) },
+      { older: true },
+    );
+    assert.equal(seeded.poll_hint.live_seeded, true);
+    assert.equal(seeded.poll_hint.history_pending, true);
+    assert.deepEqual(seeded.batch.records.map((record) => record.external_id), ["cid-1:m1", "cid-1:m2"]);
+    assert.equal(calls.some((call) => call.direction === "older" && !call.time), true);
+    const done = await connector.poll(
+      {
+        value: JSON.stringify({
+          live_seeded: true,
+          history_done: true,
+          ids: "conversation",
+          head_ms: Date.parse("2026-08-02T00:00:00.000Z"),
+          head_ids: ["m2"],
+          tail_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+          tail_ids: ["m1"],
+        }),
+      },
+      { older: true },
+    );
+    assert.equal(done.batch.records.length, 0);
+    assert.equal(done.poll_hint.live_seeded, true);
+    assert.equal(done.poll_hint.history_pending, false);
+  });
+
+  it("puts the logged-in sender on the outbound side when dws ids differ", async () => {
+    const client = fakeClient([], {
+      newest: [message("m-self", "2026-08-02T00:00:00.000Z", "22", "open-self")],
+      hasMore: false,
+    });
+    client.selfUserId = async () => "07306948924838";
+    client.selfIdentityIds = async () => ["07306948924838", "open-self"];
+    const seeded = await newConnector(client).poll(null);
+    assert.equal(seeded.batch.records[0].direction_tags[0], "outbound");
+    const other = fakeClient([], {
+      newest: [message("m-other", "2026-08-02T00:00:00.000Z", "你好", "open-other")],
+      hasMore: false,
+    });
+    other.selfIdentityIds = async () => ["07306948924838", "open-self"];
+    const inbound = await newConnector(other).poll(null);
+    assert.equal(inbound.batch.records[0].direction_tags[0], "inbound");
+  });
+
   it("passes the host abort signal to dws", async () => {
     const calls = [];
     const connector = newConnector(fakeClient(calls));

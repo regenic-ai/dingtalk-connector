@@ -1,7 +1,15 @@
 const assert = require("node:assert/strict");
 const { describe, it } = require("node:test");
 const { messageFromCli, timeToMillis } = require("../dist/dingtalk-client");
-const { dingtalkChannelMessageId, dingtalkRecordExternalId } = require("../dist/dingtalk-message");
+const {
+  dingtalkChannelMessageId,
+  dingtalkMentionLabels,
+  dingtalkMentionNameIndex,
+  dingtalkMentionPlan,
+  dingtalkRecordExternalId,
+  dingtalkSelfIds,
+  isDingTalkSelfSender,
+} = require("../dist/dingtalk-message");
 
 describe("dws message parsing", () => {
   it("reads a group history row", () => {
@@ -70,6 +78,43 @@ describe("dws message parsing", () => {
     assert.equal(dingtalkChannelMessageId("cid-group", "cid-group:out:local"), undefined);
     assert.equal(dingtalkChannelMessageId("cid-group", "msg-1"), "msg-1");
     assert.equal(dingtalkChannelMessageId("cid-group", undefined), undefined);
+  });
+
+  it("treats both staff id and openDingTalkId as the logged-in sender", () => {
+    const ids = dingtalkSelfIds({
+      result: [{
+        orgEmployeeModel: {
+          userId: "07306948924838",
+          openDingTalkId: "DiPnZMqsciSWC0XmZlKch9ESwiEiE",
+        },
+      }],
+    });
+    assert.deepEqual(ids.sort(), ["07306948924838", "DiPnZMqsciSWC0XmZlKch9ESwiEiE"].sort());
+    assert.equal(isDingTalkSelfSender("DiPnZMqsciSWC0XmZlKch9ESwiEiE", ids), true);
+    assert.equal(isDingTalkSelfSender("someone-else", ids), false);
+  });
+
+  it("mentions one member, a parenthetical alias, and everyone", () => {
+    const names = dingtalkMentionNameIndex([
+      { id: "wan", name: "万雪旗" },
+      ...dingtalkMentionLabels({ nick: "熊志健（Jay）" }).map((name) => ({ id: "jay", name })),
+      { id: "me", name: "熊峰" },
+    ]);
+    const plan = dingtalkMentionPlan("请@万雪旗，以及 @Jay @所有人 user@host.com", names);
+    assert.equal(plan.text, "请<@wan>，以及 <@jay> <@all> user@host.com");
+    assert.deepEqual(plan.at_open_dingtalk_ids, ["wan", "jay"]);
+    assert.equal(plan.at_all, true);
+  });
+
+  it("leaves a name shared by two members as plain text", () => {
+    const names = dingtalkMentionNameIndex([
+      { id: "a", name: "小钉" },
+      { id: "b", name: "小钉" },
+    ]);
+    const plan = dingtalkMentionPlan("@小钉", names);
+    assert.equal(plan.text, "@小钉");
+    assert.deepEqual(plan.at_open_dingtalk_ids, []);
+    assert.equal(plan.at_all, false);
   });
 
   it("drops a row with neither text nor media", () => {

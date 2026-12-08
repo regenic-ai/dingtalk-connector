@@ -117,7 +117,7 @@ describe("DingTalk conversation discovery", () => {
             }],
           });
         }
-        return json({ openTaskId: "sent-task" });
+        return json({ openTaskId: "sent-task", openMessageId: "msg-sent" });
       },
     });
     const { host, facade } = await mountedHost();
@@ -185,19 +185,19 @@ describe("DingTalk conversation discovery", () => {
     assert.equal(client.describeConversation("fixture-direct").peer_user_id, undefined);
   });
 
-  it("rejects a cold picked direct route from observed discovery rows without reading or sending", async () => {
+  it("keeps a picked direct chat readable by conversation id when discovery has no peer", async () => {
     const commands = [];
     const client = fixtureClient(commands);
-    await assert.rejects(
-      () => resolveDingTalkConversationTargets(
-        { selection: "pick", conversation_ids: ["fixture-direct"] },
-        client,
-      ),
-      /Unsupported selected DingTalk direct conversation:.*peer user ID/,
+    const picked = await resolveDingTalkConversationTargets(
+      { selection: "pick", conversation_ids: ["fixture-direct"] },
+      client,
     );
+    assert.equal(picked[0].chat_mode, "p2p");
+    assert.equal(picked[0].peer_user_id, undefined);
     assert.deepEqual(commands.map((args) => args[2]), [
       "+recent-conversations", "+conversation-list",
     ]);
+    assert.equal(commands.some((args) => args.includes("+chat-messages") || args.includes("+messages-send")), false);
   });
 
   it("does not classify a picked conversation from full-list ID and name alone", async () => {
@@ -275,7 +275,7 @@ describe("DingTalk conversation discovery", () => {
     ]);
   });
 
-  it("does not read a picked direct chat when conversation-info has no peer", async () => {
+  it("reads a picked direct chat by conversation id when conversation-info has no peer", async () => {
     const commands = [];
     const client = new DwsCliClient({
       spawn: async ({ command }) => {
@@ -291,17 +291,30 @@ describe("DingTalk conversation discovery", () => {
             },
           });
         }
+        if (command[2] === "+chat-messages" || command[2] === "+messages-send") {
+          assert.equal(command[command.indexOf("--group") + 1], "cid-direct");
+          assert.equal(command.includes("--user"), false);
+          return json({ messages: [], hasMore: false, openTaskId: "fixture-task", openMessageId: "msg-fixture" });
+        }
         return json({ conversations: [] });
       },
     });
-    await assert.rejects(
-      () => resolveDingTalkConversationTargets(
-        { selection: "pick", conversation_ids: ["cid-direct"] },
-        client,
-      ),
-      /Unsupported selected DingTalk direct conversation:.*peer user ID/,
+    const picked = await resolveDingTalkConversationTargets(
+      { selection: "pick", conversation_ids: ["cid-direct"] },
+      client,
     );
-    assert.equal(commands.some((args) => args[2] === "+chat-messages"), false);
+    assert.deepEqual(picked, [{
+      conversation_id: "cid-direct",
+      name: "小钉",
+      chat_mode: "p2p",
+    }]);
+    await client.listMessages({ conversation_id: "cid-direct", chat_mode: "p2p", direction: "older" });
+    await client.sendText({ conversation_id: "cid-direct", chat_mode: "p2p", text: "fixture" });
+    const sent = commands.filter((args) => args[2] === "+messages-send");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][sent[0].indexOf("--group") + 1], "cid-direct");
+    assert.equal(sent[0].includes("--user"), false);
+    assert.equal(sent[0].includes("--ai-tag=false"), true);
   });
 
   it("skips conversation-info when recent discovery already classified the conversation", async () => {
@@ -342,7 +355,7 @@ describe("DingTalk conversation discovery", () => {
         assert.equal(command[command.indexOf("--user") + 1], "fixture-peer");
         return json(command[2] === "+chat-messages"
           ? { messages: [], hasMore: false }
-          : { openTaskId: "fixture-task" });
+          : { openTaskId: "fixture-task", openMessageId: "msg-fixture" });
       },
     });
     const picked = await resolveDingTalkConversationTargets(
@@ -357,30 +370,47 @@ describe("DingTalk conversation discovery", () => {
     ]);
   });
 
-  for (const operation of ["listMessages", "sendText"]) {
-    for (const routeSource of ["explicit", "cached"]) {
-      it(`rejects ${operation} with ${routeSource} direct mode and no peer before invoking dws`, async () => {
-        const commands = [];
-        const client = fixtureClient(commands);
-        if (routeSource === "cached") {
-          await client.listRecentConversations();
-          commands.length = 0;
-        }
-        for (const peer of [undefined, "", "   "]) {
-          await assert.rejects(
-            () => client[operation]({
-              conversation_id: "fixture-direct",
-              ...(routeSource === "explicit" ? { chat_mode: "p2p" } : {}),
-              peer_user_id: peer,
-              direction: "older",
-              text: "fixture",
-            }),
-            /Unsupported DingTalk direct conversation: missing recipient routing/,
-          );
-        }
-        assert.deepEqual(commands, []);
+  for (const routeSource of ["explicit", "cached"]) {
+    it(`reads ${routeSource} direct history by conversation id when the peer is missing`, async () => {
+      const commands = [];
+      const client = messageClient(commands);
+      if (routeSource === "cached") {
+        await client.listRecentConversations();
+        commands.length = 0;
+      }
+      await client.listMessages({
+        conversation_id: "fixture-direct",
+        ...(routeSource === "explicit" ? { chat_mode: "p2p" } : {}),
+        direction: "older",
       });
-    }
+      const command = commands.at(-1);
+      assert.equal(command[2], "+chat-messages");
+      assert.equal(command[command.indexOf("--group") + 1], "fixture-direct");
+      assert.equal(command.includes("--user"), false);
+    });
+
+    it(`sends ${routeSource} direct text by conversation id when the peer is missing`, async () => {
+      const commands = [];
+      const client = messageClient(commands);
+      if (routeSource === "cached") {
+        await client.listRecentConversations();
+        commands.length = 0;
+      }
+      for (const peer of [undefined, "", "   "]) {
+        await client.sendText({
+          conversation_id: "fixture-direct",
+          ...(routeSource === "explicit" ? { chat_mode: "p2p" } : {}),
+          peer_user_id: peer,
+          text: "fixture",
+        });
+      }
+      assert.equal(commands.length, 3);
+      for (const command of commands) {
+        assert.equal(command[2], "+messages-send");
+        assert.equal(command[command.indexOf("--group") + 1], "fixture-direct");
+        assert.equal(command.includes("--user"), false);
+      }
+    });
   }
 
   it("keeps explicit group history and send routing", async () => {
@@ -388,7 +418,7 @@ describe("DingTalk conversation discovery", () => {
     const client = new DwsCliClient({
       spawn: async ({ command }) => {
         commands.push(command);
-        return json({ messages: [], hasMore: false, openTaskId: "fixture-task" });
+        return json({ messages: [], hasMore: false, openTaskId: "fixture-task", openMessageId: "msg-fixture" });
       },
     });
     await client.listMessages({
@@ -478,6 +508,21 @@ describe("DingTalk probe cache", () => {
 
 function json(body) {
   return { stdout: JSON.stringify(body), stderr: "", exit_code: 0 };
+}
+
+function messageClient(commands, recent = recentRows) {
+  return new DwsCliClient({
+    spawn: async ({ command }) => {
+      commands.push(command);
+      if (command[2] === "+recent-conversations") {
+        return json({ conversations: recent });
+      }
+      if (command[2] === "+chat-messages" || command[2] === "+messages-send") {
+        return json({ messages: [], hasMore: false, openTaskId: "fixture-task", openMessageId: "msg-fixture" });
+      }
+      return json({ conversations: [] });
+    },
+  });
 }
 
 function fixtureClient(commands, recent = recentRows) {

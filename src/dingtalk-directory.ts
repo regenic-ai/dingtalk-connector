@@ -111,11 +111,6 @@ async function fillPickedConversations(
 
   return ids.map((conversationId, index) => {
     const described = listed.get(conversationId);
-    if (described?.chat_mode === "p2p" && !described.peer_user_id?.trim()) {
-      throw new Error(
-        "Unsupported selected DingTalk direct conversation: dws discovery did not provide recipient routing (peer user ID); cannot read history or send",
-      );
-    }
     if (!described?.chat_mode) {
       throw new Error(
         "Unable to resolve routing details for selected DingTalk conversation: dws discovery did not establish direct/group mode",

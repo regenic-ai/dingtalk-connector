@@ -68,6 +68,7 @@ describe("DingTalkChatEgress", () => {
     });
     assert.equal(receipt.rpc_id, "sent-1");
     assert.equal(calls[0].text, "收到");
+    assert.equal(calls[0].at_open_dingtalk_ids, undefined);
     await assert.rejects(
       () => egress.send({
         installation_id: "ding-1",
@@ -79,6 +80,87 @@ describe("DingTalkChatEgress", () => {
       }),
       (error) => error instanceof DingTalkCliError,
     );
+  });
+
+  it("turns a unique group nickname into a DingTalk mention", async () => {
+    const calls = [];
+    const listed = [];
+    const egress = new DingTalkChatEgress({
+      ...idleClient(),
+      async listChatMembers(conversationId) {
+        listed.push(conversationId);
+        return {
+          complete: true,
+          items: [{ id: "wan", name: "万雪旗" }, { id: "jay", name: "Jay" }],
+        };
+      },
+      async sendText(input) {
+        calls.push(input);
+        return { message_id: "sent-2" };
+      },
+    }, {
+      installation_id: "ding-1",
+      conversation_id: "cid-1",
+      chat_mode: "group",
+    });
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{ role: "body", media_type: "text/plain", text: "@万雪旗 @所有人" }],
+    });
+    assert.deepEqual(listed, ["cid-1"]);
+    assert.equal(calls[0].text, "<@wan> <@all>");
+    assert.deepEqual(calls[0].at_open_dingtalk_ids, ["wan"]);
+    assert.equal(calls[0].at_all, true);
+  });
+
+  it("does not guess a mention when the member list is incomplete", async () => {
+    const calls = [];
+    const egress = new DingTalkChatEgress({
+      ...idleClient(),
+      async listChatMembers() {
+        return { complete: false, items: [{ id: "wan", name: "万雪旗" }] };
+      },
+      async sendText(input) {
+        calls.push(input);
+        return { message_id: "sent-3" };
+      },
+    }, {
+      installation_id: "ding-1",
+      conversation_id: "cid-1",
+      chat_mode: "group",
+    });
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{ role: "body", media_type: "text/plain", text: "@万雪旗" }],
+    });
+    assert.equal(calls[0].text, "@万雪旗");
+    assert.equal(calls[0].at_open_dingtalk_ids, undefined);
+  });
+
+  it("does not mention anyone in a direct chat", async () => {
+    const calls = [];
+    let listed = false;
+    const egress = new DingTalkChatEgress({
+      ...idleClient(),
+      async listChatMembers() {
+        listed = true;
+        return { complete: true, items: [{ id: "jay", name: "Jay" }] };
+      },
+      async sendText(input) {
+        calls.push(input);
+        return { message_id: "sent-4" };
+      },
+    }, {
+      installation_id: "ding-1",
+      conversation_id: "cid-2",
+      chat_mode: "p2p",
+    });
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{ role: "body", media_type: "text/plain", text: "@Jay" }],
+    });
+    assert.equal(listed, false);
+    assert.equal(calls[0].text, "@Jay");
   });
 });
 
@@ -266,7 +348,7 @@ describe("DwsCliClient", () => {
           });
         }
         if (joined.includes("+messages-send")) {
-          return json({ result: { openTaskId: "task-1" } });
+          return json({ result: { openTaskId: "task-1", openMessageId: "msg-1" } });
         }
         return json({ success: true });
       },
@@ -286,21 +368,61 @@ describe("DwsCliClient", () => {
     ]);
 
     const sent = await client.sendText({ conversation_id: "cid-1", text: "回复", idempotency_key: "k-1" });
-    assert.equal(sent.message_id, "task-1");
-    assert.equal(sent.channel_message_id, undefined);
+    assert.equal(sent.message_id, "msg-1");
+    assert.equal(sent.channel_message_id, "msg-1");
     assert.deepEqual(commands[1], [
       "dws", "chat", "+messages-send", "--as", "user", "--group", "cid-1",
-      "--text", "回复", "--idempotency-key", "k-1", "--yes", "--format", "json",
+      "--text", "回复", "--idempotency-key", "k-1", "--ai-tag=false", "--yes", "--format", "json",
+    ]);
+
+    await client.sendText({
+      conversation_id: "cid-1",
+      text: "<@wan> <@all>",
+      at_open_dingtalk_ids: ["wan"],
+      at_all: true,
+      idempotency_key: "k-2",
+    });
+    assert.deepEqual(commands[2], [
+      "dws", "chat", "+messages-send", "--as", "user", "--group", "cid-1",
+      "--text", "<@wan> <@all>", "--at-open-dingtalk-ids", "wan", "--at-all",
+      "--idempotency-key", "k-2", "--ai-tag=false", "--yes", "--format", "json",
     ]);
 
     await client.sendText({ conversation_id: "cid-2", chat_mode: "p2p", peer_user_id: "staff-9", text: "单聊" });
-    assert.deepEqual(commands[2].slice(5, 7), ["--user", "staff-9"]);
+    assert.deepEqual(commands[3].slice(5, 7), ["--user", "staff-9"]);
 
     await client.markRead({ conversation_id: "cid-1", message_id: "m1" });
-    assert.deepEqual(commands[3], [
+    assert.deepEqual(commands[4], [
       "dws", "chat", "+conversation-mark-read", "--conversation-id", "cid-1",
       "--message-id", "m1", "--yes", "--format", "json",
     ]);
+  });
+
+  it("joins a send task to the history message id", async () => {
+    const commands = [];
+    const client = new DwsCliClient({
+      spawn: async (input) => {
+        commands.push(input.command);
+        const joined = input.command.join(" ");
+        if (joined.includes("+messages-query-send-status")) {
+          return json({
+            actions: [{ result: { sendStatus: "SUCCESS", openMessageId: "msg-real" } }],
+          });
+        }
+        return json({
+          actions: [{ result: { openTaskId: "task-real" } }],
+        });
+      },
+    });
+    const sent = await client.sendText({
+      conversation_id: "cid-1",
+      text: "@Jay 111",
+      idempotency_key: "k-1",
+    });
+    assert.equal(sent.message_id, "msg-real");
+    assert.equal(sent.channel_message_id, "msg-real");
+    assert.equal(commands[1][2], "+messages-query-send-status");
+    assert.equal(commands[1][commands[1].indexOf("--open-task-id") + 1], "task-real");
   });
 
   it("reads a direct chat by the peer userId", async () => {
