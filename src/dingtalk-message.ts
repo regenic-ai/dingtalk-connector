@@ -61,23 +61,23 @@ export function dingtalkRecordExternalId(conversationId: string, messageId: stri
   return `${conversationId}:${messageId}`;
 }
 
-/** dws wants the raw message id. Accepts `conversation:message`, `conversation:out:message`, or a bare id. */
+/**
+ * dws message id for a stored row. Local sends are `conversation:out:<task>`,
+ * and that task id is not a history message. Mark-read must ignore it and
+ * read the newest history row instead.
+ */
 export function dingtalkChannelMessageId(
   conversationId: string,
   externalId: string | undefined,
 ): string | undefined {
   const raw = externalId?.trim();
-  if (!raw) {
+  if (!raw || raw.includes(":out:")) {
     return undefined;
   }
-  const sent = dingtalkSentMessageId(raw);
-  if (sent) {
-    return sent;
-  }
   const prefix = `${conversationId}:`;
-  if (raw.startsWith(prefix)) {
-    const id = raw.slice(prefix.length).trim();
-    return id || undefined;
+  const id = (raw.startsWith(prefix) ? raw.slice(prefix.length) : raw).trim();
+  if (!id || id === "local" || id.startsWith("out:")) {
+    return undefined;
   }
-  return raw;
+  return id;
 }

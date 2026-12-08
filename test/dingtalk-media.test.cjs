@@ -8,6 +8,7 @@ const { DwsCliClient } = require("../dist/dingtalk-client");
 const {
   clearDingTalkMediaJobsForTests,
   loadDingTalkMediaJobs,
+  saveDingTalkMediaJobs,
   setDingTalkMediaJobsRootForTests,
 } = require("../dist/dingtalk-media");
 
@@ -55,6 +56,37 @@ describe("DingTalk attachments", () => {
     assert.equal(media.media_pending, false);
     assert.notEqual(media.batch.delivery_id, text.batch.delivery_id);
     assert.deepEqual(loadDingTalkMediaJobs("ding-1", "cid-1"), []);
+  });
+
+  it("revises a queue saved before conversation ids with the bare message id", async () => {
+    const connector = newConnector(fakeClient({
+      download: async () => ({ bytes: PNG, filename: "photo.png" }),
+    }));
+    saveDingTalkMediaJobs("ding-1", "cid-1", [{
+      attempts: 0,
+      message: {
+        msg_id: "img-1",
+        conversation_id: "cid-1",
+        create_at: Date.parse("2026-08-01T00:00:00.000Z"),
+        sender_id: "staff-1",
+        text: "[image]",
+        msg_type: "picture",
+        resources: [{ resource_id: "media-1", type: "image" }],
+      },
+    }]);
+    const cursor = JSON.stringify({
+      ids: "conversation",
+      live_seeded: true,
+      history_done: true,
+      head_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+      head_ids: ["img-1"],
+      tail_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+      tail_ids: ["img-1"],
+    });
+    const media = await connector.poll({ value: cursor }, { media: true });
+    assert.equal(media.batch.records.length, 1);
+    assert.equal(media.batch.records[0].operation, "revise");
+    assert.equal(media.batch.records[0].external_id, "img-1");
   });
 
   it("retries a failed download with backoff", async () => {

@@ -4,7 +4,7 @@ Regenic 的钉钉会话连接器。走 DingTalk Workspace CLI（`dws`），以�
 
 按 dws v1.0.64 的参数实现：
 
-- 历史：`dws chat +chat-messages --group <cid>`（单聊用 `--user <userId>`），用 `--time` 加 `--direction older|newer` 按时间边界翻页，每页 50 条。群和单聊都以 `会话ID:消息ID` 入库，同一个聊天合成一个会话；本机回复是 `会话ID:out:消息ID`，并进同一会话。
+- 历史：`dws chat +chat-messages --group <cid>`（单聊用 `--user <userId>`），用 `--time` 加 `--direction older|newer` 按时间边界翻页，每页 50 条。群和单聊都以 `会话ID:消息ID` 入库，同一个聊天合成一个会话；本机回复是 `会话ID:out:消息ID`，并进同一会话。升级前已经按裸消息 ID 入库的游标会改写一次：旧编号撤回，同一条消息改记到会话 ID 下。已读回执如果落在本机发送记录上，改去标历史里的最新一条，不用任务号。
 - 会话：最近活跃用 `+recent-conversations`，全部用 `+conversation-list --page-all`。自选会话在这两份列表里都分不出群或单聊时，再查 `+conversation-info --group <id>`。
 - 回复：`+messages-send --as user --text`，带 `--idempotency-key`，重试不会重复发送。
 - 未读和已读：`+unread-chats`、`+conversation-mark-read --conversation-id --message-id`。

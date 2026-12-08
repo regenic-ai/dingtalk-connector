@@ -22,6 +22,8 @@ describe("DingTalkChatPollConnector", () => {
       ["cid-1:m1", "cid-1:m2"],
     );
     assert.equal(seeded.batch.records[0].direction_tags[0], "outbound");
+    assert.equal(JSON.parse(seeded.next_cursor).ids, "conversation");
+    assert.equal(seeded.batch.records.some((record) => record.operation === "tombstone"), false);
     const older = await connector.poll({ value: seeded.next_cursor }, { older: true });
     assert.equal(older.has_more, false);
     assert.equal(older.poll_hint.history_pending, false);
@@ -108,6 +110,45 @@ describe("DingTalkChatPollConnector", () => {
     assert.deepEqual(scrolled.batch.records.map((record) => record.external_id), ["cid-1:m0"]);
   });
 
+  it("rewrites a bare-id cursor once and leaves later pages on the conversation id", async () => {
+    const calls = [];
+    const connector = newConnector(fakeClient(calls, {
+      newest: [
+        message("m3", "2026-08-03T00:00:00.000Z", "新的", "staff-1"),
+        message("m2", "2026-08-02T00:00:00.000Z", "第二句", "staff-1"),
+        message("m1", "2026-08-01T00:00:00.000Z", "第一句", "me"),
+      ],
+      hasMore: false,
+    }));
+    const legacy = JSON.stringify({
+      live_seeded: true,
+      history_done: true,
+      head_ms: Date.parse("2026-08-02T00:00:00.000Z"),
+      head_ids: ["m2"],
+      tail_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+      tail_ids: ["m1"],
+    });
+    const rewritten = await connector.poll({ value: legacy }, { latest: true });
+    const byId = new Map(rewritten.batch.records.map((record) => [record.external_id, record.operation]));
+    assert.equal(byId.get("cid-1:m1"), "create");
+    assert.equal(byId.get("cid-1:m2"), "create");
+    assert.equal(byId.get("cid-1:m3"), "create");
+    assert.equal(byId.get("m1"), "tombstone");
+    assert.equal(byId.get("m2"), "tombstone");
+    assert.equal(byId.has("m3"), false);
+    const cursor = JSON.parse(rewritten.next_cursor);
+    assert.equal(cursor.ids, "conversation");
+    assert.equal(cursor.rewriting, undefined);
+    assert.equal(cursor.history_done, true);
+
+    calls.length = 0;
+    const again = await connector.poll({ value: rewritten.next_cursor }, { latest: true });
+    assert.equal(again.batch.records.some((record) => record.operation === "tombstone"), false);
+    assert.deepEqual(again.batch.records.map((record) => record.external_id), [
+      "cid-1:m1", "cid-1:m2", "cid-1:m3",
+    ]);
+  });
+
   it("passes the host abort signal to dws", async () => {
     const calls = [];
     const connector = newConnector(fakeClient(calls));
@@ -135,7 +176,7 @@ function newConnector(client) {
 }
 
 function fakeClient(calls, pages = {}) {
-  const newest = [
+  const newest = pages.newest ?? [
     message("m2", "2026-08-02T00:00:00.000Z", "第二句", "staff-1"),
     message("m1", "2026-08-01T00:00:00.000Z", "第一句", "me"),
   ];
@@ -158,7 +199,11 @@ function fakeClient(calls, pages = {}) {
       if (input.time) {
         return { items: older, has_more: false };
       }
-      return { items: newest, has_more: true, next_time: "2026-08-01T00:00:00Z" };
+      return {
+        items: newest,
+        has_more: pages.hasMore ?? true,
+        next_time: "2026-08-01T00:00:00Z",
+      };
     },
     async listRecentConversations() {
       return [];

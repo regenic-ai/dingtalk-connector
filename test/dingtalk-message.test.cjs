@@ -66,7 +66,8 @@ describe("dws message parsing", () => {
     assert.equal(dingtalkRecordExternalId("cid-group", "msg-1"), "cid-group:msg-1");
     assert.equal(dingtalkRecordExternalId("cid-direct", "msg-2"), "cid-direct:msg-2");
     assert.equal(dingtalkChannelMessageId("cid-group", "cid-group:msg-1"), "msg-1");
-    assert.equal(dingtalkChannelMessageId("cid-direct", "cid-direct:out:msg-2"), "msg-2");
+    assert.equal(dingtalkChannelMessageId("cid-direct", "cid-direct:out:msg-2"), undefined);
+    assert.equal(dingtalkChannelMessageId("cid-group", "cid-group:out:local"), undefined);
     assert.equal(dingtalkChannelMessageId("cid-group", "msg-1"), "msg-1");
     assert.equal(dingtalkChannelMessageId("cid-group", undefined), undefined);
   });

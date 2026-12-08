@@ -2,7 +2,11 @@ import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import type { ContentPart } from "@regenic/connector-contract";
-import type { DingTalkInboundMessage, DingTalkResourceRef } from "./dingtalk-message";
+import {
+  dingtalkRecordExternalId,
+  type DingTalkInboundMessage,
+  type DingTalkResourceRef,
+} from "./dingtalk-message";
 
 export const MAX_DINGTALK_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 export const MAX_DINGTALK_MEDIA_JOBS = 40;
@@ -14,6 +18,8 @@ export interface DingTalkMediaJob {
   message: DingTalkInboundMessage;
   attempts: number;
   retry_after?: number;
+  /** Ingest id of the create this download must revise. Missing on queues saved before conversation ids. */
+  external_id?: string;
 }
 
 export type DingTalkDownloadType = "mediaId" | "fileId" | "image" | "file";
@@ -93,6 +99,7 @@ export function mediaRetryBackoffMs(attempts: number): number {
 export function enqueueMediaJobs(
   current: DingTalkMediaJob[],
   messages: readonly DingTalkInboundMessage[],
+  conversationId: string,
 ): DingTalkMediaJob[] {
   const jobs = [...current];
   const seen = new Set(jobs.map((job) => job.message.msg_id));
@@ -101,9 +108,28 @@ export function enqueueMediaJobs(
       continue;
     }
     seen.add(message.msg_id);
-    jobs.push({ message, attempts: 0 });
+    jobs.push({
+      message,
+      attempts: 0,
+      external_id: dingtalkRecordExternalId(conversationId, message.msg_id),
+    });
   }
   return jobs.slice(-MAX_DINGTALK_MEDIA_JOBS);
+}
+
+/** A queue saved before conversation ids still names the bare message. A rewrite republishes that message, so the bytes follow the new id. */
+export function mediaReviseExternalId(
+  job: DingTalkMediaJob,
+  conversationId: string,
+  rewriting: boolean,
+): string {
+  if (job.external_id) {
+    return job.external_id;
+  }
+  if (rewriting) {
+    return dingtalkRecordExternalId(conversationId, job.message.msg_id);
+  }
+  return job.message.msg_id;
 }
 
 export function sniffMediaType(bytes: Uint8Array, fallback: string): string {

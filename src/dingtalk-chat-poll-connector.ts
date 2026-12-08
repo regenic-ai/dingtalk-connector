@@ -25,6 +25,7 @@ import {
   downloadedAttachment,
   enqueueMediaJobs,
   isDueMediaJob,
+  mediaReviseExternalId,
   loadDingTalkMediaJobs,
   mediaRetryBackoffMs,
   pointerAttachment,
@@ -53,6 +54,14 @@ interface CursorState {
   tail_ids?: string[];
   live_seeded?: boolean;
   history_done?: boolean;
+  /** Present once message ids are `conversationId:messageId`. Absent on cursors that stored the bare id. */
+  ids?: "conversation";
+  rewriting?: boolean;
+  legacy_head_ms?: number;
+  legacy_head_ids?: string[];
+  legacy_tail_ms?: number;
+  legacy_tail_ids?: string[];
+  legacy_history_done?: boolean;
 }
 
 interface Edge {
@@ -127,7 +136,7 @@ export class DingTalkChatPollConnector {
       wantMedia: options?.media !== false,
       ...(options?.signal ? { signal: options.signal } : {}),
     };
-    if (options?.media === true) {
+    if (options?.media === true && !needsLegacyRewrite(state)) {
       return this.page(ctx, cursor?.value, state, "media", []);
     }
     const described = this.client.describeConversation(this.options.conversation_id);
@@ -136,6 +145,9 @@ export class DingTalkChatPollConnector {
     }
     if (!this.selfId) {
       this.selfId = await this.client.selfUserId();
+    }
+    if (needsLegacyRewrite(state)) {
+      return this.pollLegacyRewrite(cursor?.value, state, ctx);
     }
     if (options?.older === true) {
       const anchor = anchorEdge(this.options.conversation_id, options);
@@ -227,6 +239,52 @@ export class DingTalkChatPollConnector {
     return this.page(ctx, previous, next, "older", page.items, page.has_more);
   }
 
+  /**
+   * A cursor from before conversation ids stored one thread per message.
+   * Re-read that range once: publish `conversationId:messageId` and tombstone the bare id.
+   * Messages newer than the old head were never stored, so they are not tombstoned.
+   */
+  private async pollLegacyRewrite(
+    previous: string | undefined,
+    state: CursorState,
+    ctx: PollContext,
+  ): Promise<PollResult> {
+    const prepared: CursorState = state.rewriting
+      ? state
+      : {
+          rewriting: true,
+          legacy_head_ms: state.head_ms,
+          legacy_head_ids: state.head_ids ?? [],
+          legacy_tail_ms: state.tail_ms ?? state.head_ms,
+          legacy_tail_ids: state.tail_ids ?? state.head_ids ?? [],
+          legacy_history_done: state.history_done === true,
+          history_done: false,
+        };
+    const result = prepared.live_seeded
+      ? await this.pollOlder(previous, prepared, ctx)
+      : await this.pollSeed(previous, prepared, ctx);
+    return this.withRewriteCursor(result);
+  }
+
+  private withRewriteCursor(result: PollResult): PollResult {
+    const next = decodeCursor(result.next_cursor);
+    if (!storedRangeCovered(next)) {
+      return result;
+    }
+    const published = cursorForPublish({
+      ...next,
+      rewriting: false,
+      ...(next.legacy_history_done ? { history_done: true } : {}),
+    });
+    const value = encodeCursor(published);
+    return {
+      ...result,
+      next_cursor: value,
+      poll_hint: dingtalkPollHint(published),
+      batch: { ...result.batch, next_cursor: value },
+    };
+  }
+
   /** One scroll before what is on screen. The stored history walk stays put. */
   private async pollAnchored(
     previous: string | undefined,
@@ -290,15 +348,16 @@ export class DingTalkChatPollConnector {
       ? enqueueMediaJobs(
           loadDingTalkMediaJobs(this.options.connector_id, this.options.conversation_id),
           messages,
+          this.options.conversation_id,
         )
       : [];
     const drained = ctx.wantMedia && queued.length > 0
-      ? await this.drainMediaJobs(queued, ctx)
+      ? await this.drainMediaJobs(queued, state, ctx)
       : { records: [], jobs: queued };
     if (canDownload) {
       saveDingTalkMediaJobs(this.options.connector_id, this.options.conversation_id, drained.jobs);
     }
-    const nextCursor = encodeCursor(state);
+    const nextCursor = encodeCursor(cursorForPublish(state));
     const revised = drained.records.map((record) => record.external_id);
     const batch: IngestBatch = {
       schema_version: INGEST_SCHEMA_VERSION,
@@ -315,6 +374,7 @@ export class DingTalkChatPollConnector {
       records: [
         ...messages.map((message) => this.toRecord(message)),
         ...drained.records,
+        ...messages.filter((message) => wasStoredBare(message, state)).map((message) => this.legacyTombstone(message)),
       ],
     };
     return {
@@ -329,17 +389,24 @@ export class DingTalkChatPollConnector {
   /** Download queued attachments and revise their messages with the bytes. */
   private async drainMediaJobs(
     jobs: DingTalkMediaJob[],
+    state: CursorState,
     ctx: PollContext,
   ): Promise<{ records: IngestBatch["records"]; jobs: DingTalkMediaJob[] }> {
+    const conversationId = this.options.conversation_id;
+    const prepared = jobs.map((job) => (
+      state.rewriting === true && !job.external_id
+        ? { ...job, external_id: mediaReviseExternalId(job, conversationId, true) }
+        : job
+    ));
     const nowMs = this.clockMs();
     const due = new Set(
-      jobs.filter((job) => isDueMediaJob(job, nowMs))
+      prepared.filter((job) => isDueMediaJob(job, nowMs))
         .slice(0, MAX_DINGTALK_MEDIA_JOBS_PER_POLL)
         .map((job) => job.message.msg_id),
     );
     const records: IngestBatch["records"] = [];
     const remaining: DingTalkMediaJob[] = [];
-    for (const job of jobs) {
+    for (const job of prepared) {
       if (!due.has(job.message.msg_id)) {
         remaining.push(job);
         continue;
@@ -349,7 +416,12 @@ export class DingTalkChatPollConnector {
       const attempts = job.attempts + 1;
       if (complete || attempts >= MAX_DINGTALK_MEDIA_ATTEMPTS) {
         if (parts.some((part) => part.bytes)) {
-          records.push(this.toRecord(job.message, parts, "revise"));
+          records.push(this.toRecord(
+            job.message,
+            parts,
+            "revise",
+            mediaReviseExternalId(job, conversationId, state.rewriting === true),
+          ));
         }
         continue;
       }
@@ -392,7 +464,8 @@ export class DingTalkChatPollConnector {
   private toRecord(
     message: DingTalkInboundMessage,
     attachments: ContentPart[] = (message.resources ?? []).map((ref) => pointerAttachment(ref, message.msg_type)),
-    operation: "create" | "revise" = "create",
+    operation: "create" | "revise" | "tombstone" = "create",
+    externalId?: string,
   ): IngestBatch["records"][number] {
     const self = this.selfId && message.sender_id === this.selfId;
     const assistant = message.sender_type === "bot" || message.sender_type === "app";
@@ -403,7 +476,7 @@ export class DingTalkChatPollConnector {
         channel: DINGTALK_SOURCE,
         kind: assistant ? "assistant" : "user",
         direction: self ? "outbound" : "inbound",
-        external_id: dingtalkRecordExternalId(this.options.conversation_id, message.msg_id),
+        external_id: externalId ?? dingtalkRecordExternalId(this.options.conversation_id, message.msg_id),
         occurred_at: new Date(message.create_at).toISOString(),
         actor_id: message.sender_id,
         ...(message.sender_label ? { actor_label: message.sender_label } : {}),
@@ -417,6 +490,10 @@ export class DingTalkChatPollConnector {
       operation,
     };
   }
+
+  private legacyTombstone(message: DingTalkInboundMessage): IngestBatch["records"][number] {
+    return this.toRecord(message, [], "tombstone", message.msg_id);
+  }
 }
 
 export function dingtalkPollHint(state: CursorState): SyncPollHint {
@@ -424,6 +501,65 @@ export function dingtalkPollHint(state: CursorState): SyncPollHint {
     live_seeded: state.live_seeded === true,
     history_pending: state.live_seeded === true && state.history_done !== true,
   };
+}
+
+function needsLegacyRewrite(state: CursorState): boolean {
+  return state.rewriting === true || (state.live_seeded === true && state.ids !== "conversation");
+}
+
+function wasStoredBare(message: DingTalkInboundMessage, state: CursorState): boolean {
+  if (state.rewriting !== true) {
+    return false;
+  }
+  const floor = state.legacy_tail_ms;
+  const ceiling = state.legacy_head_ms;
+  if (floor === undefined || ceiling === undefined) {
+    return false;
+  }
+  if (message.create_at > ceiling || message.create_at < floor) {
+    return false;
+  }
+  if (message.create_at === ceiling && !(state.legacy_head_ids ?? []).includes(message.msg_id)) {
+    return false;
+  }
+  if (message.create_at === floor && !(state.legacy_tail_ids ?? []).includes(message.msg_id)) {
+    return false;
+  }
+  return true;
+}
+
+function storedRangeCovered(state: CursorState): boolean {
+  if (state.history_done === true) {
+    return true;
+  }
+  const floor = state.legacy_tail_ms;
+  if (floor === undefined || state.tail_ms === undefined) {
+    return false;
+  }
+  if (state.tail_ms < floor) {
+    return true;
+  }
+  if (state.tail_ms > floor) {
+    return false;
+  }
+  const seen = new Set(state.tail_ids ?? []);
+  return (state.legacy_tail_ids ?? []).every((id) => seen.has(id));
+}
+
+function cursorForPublish(state: CursorState): CursorState {
+  if (state.rewriting) {
+    return state;
+  }
+  const {
+    rewriting: _rewriting,
+    legacy_head_ms: _headMs,
+    legacy_head_ids: _headIds,
+    legacy_tail_ms: _tailMs,
+    legacy_tail_ids: _tailIds,
+    legacy_history_done: _historyDone,
+    ...rest
+  } = state;
+  return { ...rest, ids: "conversation" };
 }
 
 function anchorEdge(conversationId: string, options: ConnectorPollOptions): Edge | undefined {
