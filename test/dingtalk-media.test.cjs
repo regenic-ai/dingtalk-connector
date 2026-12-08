@@ -89,6 +89,61 @@ describe("DingTalk attachments", () => {
     assert.equal(media.batch.records[0].external_id, "img-1");
   });
 
+  it("moves a bare download onto the republished id before the bytes are fetched", async () => {
+    const downloads = [];
+    const connector = newConnector(fakeClient({
+      download: async (input) => {
+        downloads.push(input.message_id);
+        return { bytes: PNG, filename: "photo.png" };
+      },
+    }));
+    saveDingTalkMediaJobs("ding-1", "cid-1", [bareJob("img-1")]);
+    const legacy = JSON.stringify({
+      live_seeded: true,
+      history_done: true,
+      head_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+      head_ids: ["img-1"],
+      tail_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+      tail_ids: ["img-1"],
+    });
+    const text = await connector.poll({ value: legacy }, { media: false });
+    const operations = new Map(text.batch.records.map((record) => [record.external_id, record.operation]));
+    assert.equal(operations.get("cid-1:img-1"), "create");
+    assert.equal(operations.get("img-1"), "tombstone");
+    assert.equal(text.batch.records.some((record) => record.operation === "revise"), false);
+    assert.deepEqual(downloads, []);
+    assert.equal(loadDingTalkMediaJobs("ding-1", "cid-1")[0].external_id, "cid-1:img-1");
+
+    const media = await connector.poll({ value: text.next_cursor }, { media: true });
+    assert.equal(media.batch.records.length, 1);
+    assert.equal(media.batch.records[0].operation, "revise");
+    assert.equal(media.batch.records[0].external_id, "cid-1:img-1");
+    assert.deepEqual(downloads, ["img-1"]);
+  });
+
+  it("marks the signed-in sender outbound when only the attachment is polled", async () => {
+    const client = fakeClient({
+      download: async () => ({ bytes: PNG, filename: "photo.png" }),
+    });
+    client.selfIdentityIds = async () => ["open-self"];
+    const connector = newConnector(client);
+    saveDingTalkMediaJobs("ding-1", "cid-1", [{
+      attempts: 0,
+      external_id: "cid-1:img-1",
+      message: { ...picture("img-1", "2026-08-01T00:00:00.000Z"), sender_id: "open-self" },
+    }]);
+    const cursor = JSON.stringify({
+      ids: "conversation",
+      live_seeded: true,
+      history_done: true,
+      head_ms: Date.parse("2026-08-01T00:00:00.000Z"),
+      head_ids: ["img-1"],
+    });
+    const media = await connector.poll({ value: cursor }, { media: true });
+    assert.equal(media.batch.records[0].operation, "revise");
+    assert.equal(media.batch.records[0].direction_tags[0], "outbound");
+  });
+
   it("keeps a bare download on its old id until that message is republished", async () => {
     let now = "2026-10-14T00:00:00.000Z";
     let page = "other";

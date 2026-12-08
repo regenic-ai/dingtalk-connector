@@ -137,21 +137,13 @@ export class DingTalkChatPollConnector {
       wantMedia: options?.media !== false,
       ...(options?.signal ? { signal: options.signal } : {}),
     };
+    await this.ensureSelfIds();
     if (options?.media === true && !needsLegacyRewrite(state)) {
       return this.page(ctx, cursor?.value, state, "media", []);
     }
     const described = this.client.describeConversation(this.options.conversation_id);
     if (described) {
       this.rememberConversation(described);
-    }
-    if (!this.selfIds) {
-      const listed = this.client.selfIdentityIds
-        ? await this.client.selfIdentityIds()
-        : [await this.client.selfUserId()].filter((id): id is string => Boolean(id?.trim()));
-      const ids = new Set(listed.map((id) => id.trim()).filter((id) => id.length > 0));
-      if (ids.size > 0) {
-        this.selfIds = ids;
-      }
     }
     if (needsLegacyRewrite(state)) {
       return this.pollLegacyRewrite(cursor?.value, state, ctx);
@@ -357,20 +349,21 @@ export class DingTalkChatPollConnector {
     hint: SyncPollHint = dingtalkPollHint(state),
   ): Promise<PollResult> {
     const canDownload = typeof this.client.downloadResource === "function";
+    const conversationId = this.options.conversation_id;
+    const pageMessageIds = new Set(messages.map((message) => message.msg_id));
     const queued = canDownload
       ? enqueueMediaJobs(
-          loadDingTalkMediaJobs(this.options.connector_id, this.options.conversation_id),
+          loadDingTalkMediaJobs(this.options.connector_id, conversationId),
           messages,
-          this.options.conversation_id,
-        )
+          conversationId,
+        ).map((job) => (
+          state.rewriting === true && !job.external_id && pageMessageIds.has(job.message.msg_id)
+            ? { ...job, external_id: dingtalkRecordExternalId(conversationId, job.message.msg_id) }
+            : job
+        ))
       : [];
     const drained = ctx.wantMedia && queued.length > 0
-      ? await this.drainMediaJobs(
-          queued,
-          state,
-          ctx,
-          new Set(messages.map((message) => message.msg_id)),
-        )
+      ? await this.drainMediaJobs(queued, ctx)
       : { records: [], jobs: queued };
     if (canDownload) {
       saveDingTalkMediaJobs(this.options.connector_id, this.options.conversation_id, drained.jobs);
@@ -407,9 +400,7 @@ export class DingTalkChatPollConnector {
   /** Download queued attachments and revise their messages with the bytes. */
   private async drainMediaJobs(
     jobs: DingTalkMediaJob[],
-    state: CursorState,
     ctx: PollContext,
-    pageMessageIds: ReadonlySet<string>,
   ): Promise<{ records: IngestBatch["records"]; jobs: DingTalkMediaJob[] }> {
     const conversationId = this.options.conversation_id;
     const nowMs = this.clockMs();
@@ -421,12 +412,8 @@ export class DingTalkChatPollConnector {
     const records: IngestBatch["records"] = [];
     const remaining: DingTalkMediaJob[] = [];
     for (const job of jobs) {
-      // A rewrite only has a conversation-id row for messages created on this page.
-      const current = state.rewriting === true && !job.external_id && pageMessageIds.has(job.message.msg_id)
-        ? { ...job, external_id: dingtalkRecordExternalId(conversationId, job.message.msg_id) }
-        : job;
       if (!due.has(job.message.msg_id)) {
-        remaining.push(current);
+        remaining.push(job);
         continue;
       }
       const parts = await this.downloadMessage(job.message, ctx);
@@ -438,14 +425,27 @@ export class DingTalkChatPollConnector {
             job.message,
             parts,
             "revise",
-            mediaReviseExternalId(current, conversationId, false),
+            mediaReviseExternalId(job, conversationId, false),
           ));
         }
         continue;
       }
-      remaining.push({ ...current, attempts, retry_after: nowMs + mediaRetryBackoffMs(attempts) });
+      remaining.push({ ...job, attempts, retry_after: nowMs + mediaRetryBackoffMs(attempts) });
     }
     return { records, jobs: remaining };
+  }
+
+  private async ensureSelfIds(): Promise<void> {
+    if (this.selfIds) {
+      return;
+    }
+    const listed = this.client.selfIdentityIds
+      ? await this.client.selfIdentityIds()
+      : [await this.client.selfUserId()].filter((id): id is string => Boolean(id?.trim()));
+    const ids = new Set(listed.map((id) => id.trim()).filter((id) => id.length > 0));
+    if (ids.size > 0) {
+      this.selfIds = ids;
+    }
   }
 
   private async downloadMessage(
