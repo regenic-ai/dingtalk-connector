@@ -197,6 +197,25 @@ describe("DingTalkChatPollConnector", () => {
     assert.equal(inbound.batch.records[0].direction_tags[0], "inbound");
   });
 
+  it("asks for the signed-in user again after an empty lookup", async () => {
+    let calls = 0;
+    const client = fakeClient([], {
+      newest: [message("m-self", "2026-08-02T00:00:00.000Z", "22", "open-self")],
+      newer: [message("m-next", "2026-08-03T00:00:00.000Z", "23", "open-self")],
+      hasMore: false,
+    });
+    client.selfIdentityIds = async () => {
+      calls += 1;
+      return calls === 1 ? [] : ["open-self"];
+    };
+    const connector = newConnector(client);
+    const first = await connector.poll(null);
+    assert.equal(first.batch.records[0].direction_tags[0], "inbound");
+    const second = await connector.poll({ value: first.next_cursor });
+    assert.equal(second.batch.records.at(-1).direction_tags[0], "outbound");
+    assert.equal(calls, 2);
+  });
+
   it("passes the host abort signal to dws", async () => {
     const calls = [];
     const connector = newConnector(fakeClient(calls));

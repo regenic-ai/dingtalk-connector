@@ -148,7 +148,10 @@ export class DingTalkChatPollConnector {
       const listed = this.client.selfIdentityIds
         ? await this.client.selfIdentityIds()
         : [await this.client.selfUserId()].filter((id): id is string => Boolean(id?.trim()));
-      this.selfIds = new Set(listed.map((id) => id.trim()).filter((id) => id.length > 0));
+      const ids = new Set(listed.map((id) => id.trim()).filter((id) => id.length > 0));
+      if (ids.size > 0) {
+        this.selfIds = ids;
+      }
     }
     if (needsLegacyRewrite(state)) {
       return this.pollLegacyRewrite(cursor?.value, state, ctx);
@@ -362,7 +365,12 @@ export class DingTalkChatPollConnector {
         )
       : [];
     const drained = ctx.wantMedia && queued.length > 0
-      ? await this.drainMediaJobs(queued, state, ctx)
+      ? await this.drainMediaJobs(
+          queued,
+          state,
+          ctx,
+          new Set(messages.map((message) => message.msg_id)),
+        )
       : { records: [], jobs: queued };
     if (canDownload) {
       saveDingTalkMediaJobs(this.options.connector_id, this.options.conversation_id, drained.jobs);
@@ -401,24 +409,24 @@ export class DingTalkChatPollConnector {
     jobs: DingTalkMediaJob[],
     state: CursorState,
     ctx: PollContext,
+    pageMessageIds: ReadonlySet<string>,
   ): Promise<{ records: IngestBatch["records"]; jobs: DingTalkMediaJob[] }> {
     const conversationId = this.options.conversation_id;
-    const prepared = jobs.map((job) => (
-      state.rewriting === true && !job.external_id
-        ? { ...job, external_id: mediaReviseExternalId(job, conversationId, true) }
-        : job
-    ));
     const nowMs = this.clockMs();
     const due = new Set(
-      prepared.filter((job) => isDueMediaJob(job, nowMs))
+      jobs.filter((job) => isDueMediaJob(job, nowMs))
         .slice(0, MAX_DINGTALK_MEDIA_JOBS_PER_POLL)
         .map((job) => job.message.msg_id),
     );
     const records: IngestBatch["records"] = [];
     const remaining: DingTalkMediaJob[] = [];
-    for (const job of prepared) {
+    for (const job of jobs) {
+      // A rewrite only has a conversation-id row for messages created on this page.
+      const current = state.rewriting === true && !job.external_id && pageMessageIds.has(job.message.msg_id)
+        ? { ...job, external_id: dingtalkRecordExternalId(conversationId, job.message.msg_id) }
+        : job;
       if (!due.has(job.message.msg_id)) {
-        remaining.push(job);
+        remaining.push(current);
         continue;
       }
       const parts = await this.downloadMessage(job.message, ctx);
@@ -430,12 +438,12 @@ export class DingTalkChatPollConnector {
             job.message,
             parts,
             "revise",
-            mediaReviseExternalId(job, conversationId, state.rewriting === true),
+            mediaReviseExternalId(current, conversationId, false),
           ));
         }
         continue;
       }
-      remaining.push({ ...job, attempts, retry_after: nowMs + mediaRetryBackoffMs(attempts) });
+      remaining.push({ ...current, attempts, retry_after: nowMs + mediaRetryBackoffMs(attempts) });
     }
     return { records, jobs: remaining };
   }

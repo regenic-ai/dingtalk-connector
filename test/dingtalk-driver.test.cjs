@@ -398,6 +398,26 @@ describe("DwsCliClient", () => {
     ]);
   });
 
+  it("retries get-self after a failure instead of caching an empty identity", async () => {
+    let calls = 0;
+    const client = new DwsCliClient({
+      spawn: async () => {
+        calls += 1;
+        if (calls === 1) {
+          throw new Error("temporary");
+        }
+        return json({
+          result: [{ orgEmployeeModel: { userId: "0730", openDingTalkId: "open-self" } }],
+        });
+      },
+    });
+    assert.deepEqual(await client.selfIdentityIds(), []);
+    assert.deepEqual(await client.selfIdentityIds(), ["0730", "open-self"]);
+    assert.equal(calls, 2);
+    await client.selfIdentityIds();
+    assert.equal(calls, 2);
+  });
+
   it("joins a send task to the history message id", async () => {
     const commands = [];
     const client = new DwsCliClient({

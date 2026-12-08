@@ -265,16 +265,19 @@ export class DwsCliClient implements DingTalkImClient {
   }
 
   async selfIdentityIds(): Promise<readonly string[]> {
-    if (this.selfIds) {
+    if (this.selfIds && this.selfIds.length > 0) {
       return this.selfIds;
     }
     try {
       const payload = await runDws(["contact", "user", "get-self"], this.options);
-      this.selfIds = dingtalkSelfIds(payload);
+      const ids = dingtalkSelfIds(payload);
+      if (ids.length > 0) {
+        this.selfIds = ids;
+      }
+      return ids;
     } catch {
-      this.selfIds = [];
+      return [];
     }
-    return this.selfIds;
   }
 
   async listUnread(): Promise<DingTalkUnread[]> {
