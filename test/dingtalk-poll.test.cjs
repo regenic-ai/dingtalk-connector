@@ -19,13 +19,13 @@ describe("DingTalkChatPollConnector", () => {
     assert.equal(seeded.poll_hint.history_pending, true);
     assert.deepEqual(
       seeded.batch.records.map((record) => record.external_id),
-      ["m1", "m2"],
+      ["cid-1:m1", "cid-1:m2"],
     );
     assert.equal(seeded.batch.records[0].direction_tags[0], "outbound");
     const older = await connector.poll({ value: seeded.next_cursor }, { older: true });
     assert.equal(older.has_more, false);
     assert.equal(older.poll_hint.history_pending, false);
-    assert.deepEqual(older.batch.records.map((record) => record.external_id), ["m0"]);
+    assert.deepEqual(older.batch.records.map((record) => record.external_id), ["cid-1:m0"]);
     const olderCall = calls.find((call) => call.direction === "older" && call.time);
     assert.equal(olderCall.time, "2026-08-01T00:00:00Z");
     assert.equal(olderCall.chat_mode, "group");
@@ -43,7 +43,7 @@ describe("DingTalkChatPollConnector", () => {
     const seeded = await connector.poll(null);
     const live = await connector.poll({ value: seeded.next_cursor });
     assert.equal(live.poll_hint.live_seeded, true);
-    assert.deepEqual(live.batch.records.map((record) => record.external_id), ["m3", "m4"]);
+    assert.deepEqual(live.batch.records.map((record) => record.external_id), ["cid-1:m3", "cid-1:m4"]);
     const newerCall = calls.find((call) => call.direction === "newer");
     assert.equal(newerCall.time, "2026-08-02T00:00:00Z");
     const again = await connector.poll({ value: live.next_cursor });
@@ -58,7 +58,7 @@ describe("DingTalkChatPollConnector", () => {
       { value: seeded.next_cursor },
       { older: true, before: "2026-08-01T00:00:00.000Z", before_external_id: "m1" },
     );
-    assert.deepEqual(scrolled.batch.records.map((record) => record.external_id), ["m0"]);
+    assert.deepEqual(scrolled.batch.records.map((record) => record.external_id), ["cid-1:m0"]);
     assert.equal(scrolled.poll_hint.history_pending, false);
     const state = JSON.parse(scrolled.next_cursor);
     assert.equal(state.tail_ms, Date.parse("2026-08-01T00:00:00.000Z"));
@@ -69,8 +69,43 @@ describe("DingTalkChatPollConnector", () => {
     const connector = newConnector(fakeClient(calls));
     const seeded = await connector.poll(null);
     const latest = await connector.poll({ value: seeded.next_cursor }, { latest: true });
-    assert.deepEqual(latest.batch.records.map((record) => record.external_id), ["m1", "m2"]);
+    assert.deepEqual(latest.batch.records.map((record) => record.external_id), ["cid-1:m1", "cid-1:m2"]);
     assert.equal(calls.at(-1).timeout_ms, 8000);
+  });
+
+  it("keeps group and direct messages in one conversation each", async () => {
+    const { conversationId } = require("@regenic/connector-contract");
+    const group = await newConnector(fakeClient([])).poll(null);
+    const direct = await new DingTalkChatPollConnector(fakeClient([]), {
+      connector_id: "ding-1",
+      org_id: "local-owner",
+      conversation_id: "cid-direct",
+      conversation_name: "小钉",
+      chat_mode: "p2p",
+      peer_user_id: "peer-1",
+      now: () => "2026-10-14T00:00:00.000Z",
+    }).poll(null);
+    assert.deepEqual(
+      [...new Set(group.batch.records.map((record) => conversationId("dingtalk", record.external_id)))],
+      ["dingtalk:cid-1"],
+    );
+    assert.equal(conversationId("dingtalk", "cid-1:out:sent-1"), "dingtalk:cid-1");
+    assert.deepEqual(
+      direct.batch.records.map((record) => record.external_id),
+      ["cid-direct:m1", "cid-direct:m2"],
+    );
+    assert.deepEqual(
+      [...new Set(direct.batch.records.map((record) => conversationId("dingtalk", record.external_id)))],
+      ["dingtalk:cid-direct"],
+    );
+    assert.equal(conversationId("dingtalk", "cid-direct:out:sent-1"), "dingtalk:cid-direct");
+
+    const anchored = await newConnector(fakeClient([])).poll(null);
+    const scrolled = await newConnector(fakeClient([])).poll(
+      { value: anchored.next_cursor },
+      { older: true, before: "2026-08-01T00:00:00.000Z", before_external_id: "cid-1:m1" },
+    );
+    assert.deepEqual(scrolled.batch.records.map((record) => record.external_id), ["cid-1:m0"]);
   });
 
   it("passes the host abort signal to dws", async () => {

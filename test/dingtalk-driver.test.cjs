@@ -151,6 +151,74 @@ describe("dingtalkChatDriver", () => {
     assert.equal(connectors.getStream("ding-1", "chat:cid-1")?.label, "工程群");
     await host.dispose();
   });
+
+  it("pushes new messages through the host and remounts saved conversations", async () => {
+    const { host, connectors, facade } = await mountedHost();
+    const installed = {
+      ...dingtalkChatDriver.install({
+        id: "ding-1",
+        org_id: "local-owner",
+        config: { selection: "recent" },
+        now: "2026-10-14T00:00:00.000Z",
+      }),
+      updated_at: "2026-10-14T00:00:00.000Z",
+    };
+    const started = [];
+    const stopped = [];
+    const pushes = [];
+    facade.livePush = {
+      start(input) {
+        started.push(input);
+      },
+      stop(id) {
+        stopped.push(id);
+      },
+      async nudge() {
+        return false;
+      },
+      has() {
+        return started.length > 0;
+      },
+      generation() {
+        return installed.updated_at;
+      },
+    };
+    facade.push = async (_installation, batch) => {
+      pushes.push(batch);
+      return { accepted: 0, duplicate: 0, watermark: batch.watermark };
+    };
+    facade.ackedWatermark = async () => "saved-cursor";
+    await dingtalkChatDriver.mountCatalogStreams(installed, facade, {}, [
+      {
+        stream_key: "chat:cid-9",
+        thread_id: "dingtalk:cid-9",
+        label: "已保存",
+        kind: "group",
+      },
+    ]);
+    assert.equal(connectors.getStream("ding-1", "chat:cid-9")?.label, "已保存");
+    await dingtalkChatDriver.startInstallation(installed, facade);
+    assert.equal(started.length, 1);
+    assert.equal(started[0].installationId, "ding-1");
+    assert.equal(started[0].generation, installed.updated_at);
+    assert.deepEqual(
+      started[0].listStreams().map((stream) => stream.stream_key),
+      ["chat:cid-9"],
+    );
+    assert.equal(await started[0].resumeCursor("chat:cid-9"), "saved-cursor");
+    await started[0].push({
+      stream_key: "chat:cid-9",
+      events: [],
+      watermark: "cursor-1",
+    });
+    assert.equal(pushes[0].watermark, "cursor-1");
+    await dingtalkChatDriver.stopInstallation(installed, facade, {
+      reason: "shutdown",
+      signal: new AbortController().signal,
+    });
+    assert.deepEqual(stopped, ["ding-1"]);
+    await host.dispose();
+  });
 });
 
 describe("DwsCliClient", () => {

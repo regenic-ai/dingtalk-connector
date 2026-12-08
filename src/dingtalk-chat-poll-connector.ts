@@ -12,7 +12,9 @@ import {
 import type { DingTalkHistoryRequest, DingTalkImClient } from "./dingtalk-client";
 import {
   DINGTALK_SOURCE,
+  dingtalkChannelMessageId,
   dingtalkConversationKind,
+  dingtalkRecordExternalId,
   type DingTalkChatMode,
   type DingTalkInboundMessage,
 } from "./dingtalk-message";
@@ -136,7 +138,7 @@ export class DingTalkChatPollConnector {
       this.selfId = await this.client.selfUserId();
     }
     if (options?.older === true) {
-      const anchor = anchorEdge(options);
+      const anchor = anchorEdge(this.options.conversation_id, options);
       return anchor
         ? this.pollAnchored(cursor?.value, state, anchor, ctx)
         : this.pollOlder(cursor?.value, state, ctx);
@@ -401,7 +403,7 @@ export class DingTalkChatPollConnector {
         channel: DINGTALK_SOURCE,
         kind: assistant ? "assistant" : "user",
         direction: self ? "outbound" : "inbound",
-        external_id: message.msg_id,
+        external_id: dingtalkRecordExternalId(this.options.conversation_id, message.msg_id),
         occurred_at: new Date(message.create_at).toISOString(),
         actor_id: message.sender_id,
         ...(message.sender_label ? { actor_label: message.sender_label } : {}),
@@ -424,12 +426,12 @@ export function dingtalkPollHint(state: CursorState): SyncPollHint {
   };
 }
 
-function anchorEdge(options: ConnectorPollOptions): Edge | undefined {
+function anchorEdge(conversationId: string, options: ConnectorPollOptions): Edge | undefined {
   const ms = options.before ? Date.parse(options.before) : Number.NaN;
   if (!Number.isFinite(ms)) {
     return undefined;
   }
-  const id = options.before_external_id?.trim();
+  const id = dingtalkChannelMessageId(conversationId, options.before_external_id);
   return { ms, ids: id ? [id] : [] };
 }
 

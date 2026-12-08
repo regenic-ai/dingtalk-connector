@@ -55,3 +55,29 @@ export function dingtalkSentMessageId(externalId: string): string | undefined {
   }
   return id;
 }
+
+/** Inbox key is the text before the last colon, so the conversation id has to be in the external id. */
+export function dingtalkRecordExternalId(conversationId: string, messageId: string): string {
+  return `${conversationId}:${messageId}`;
+}
+
+/** dws wants the raw message id. Accepts `conversation:message`, `conversation:out:message`, or a bare id. */
+export function dingtalkChannelMessageId(
+  conversationId: string,
+  externalId: string | undefined,
+): string | undefined {
+  const raw = externalId?.trim();
+  if (!raw) {
+    return undefined;
+  }
+  const sent = dingtalkSentMessageId(raw);
+  if (sent) {
+    return sent;
+  }
+  const prefix = `${conversationId}:`;
+  if (raw.startsWith(prefix)) {
+    const id = raw.slice(prefix.length).trim();
+    return id || undefined;
+  }
+  return raw;
+}

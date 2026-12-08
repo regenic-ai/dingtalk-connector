@@ -210,7 +210,120 @@ describe("DingTalk conversation discovery", () => {
       ),
       /did not establish direct\/group mode/,
     );
-    assert.equal(commands.length, 2);
+    assert.deepEqual(commands.map((args) => args[2]), [
+      "+recent-conversations", "+conversation-list", "+conversation-info",
+    ]);
+    const info = commands.at(-1);
+    assert.equal(info[info.indexOf("--group") + 1], "fixture-direct");
+    assert.equal(commands.some((args) => args.includes("+chat-messages") || args.includes("+messages-send")), false);
+  });
+
+  it("classifies a picked conversation as a group when conversation-info reports singleChat false", async () => {
+    const commands = [];
+    const client = new DwsCliClient({
+      spawn: async ({ command }) => {
+        commands.push(command);
+        if (command[2] === "+recent-conversations") {
+          return json({ conversations: [] });
+        }
+        if (command[2] === "+conversation-list") {
+          return json({
+            conversations: [{
+              openConversationId: "cid-school",
+              conversationName: "工作通知:赣州市天骄小学",
+              type: "UNKNOWN_TYPE",
+            }],
+          });
+        }
+        if (command[2] === "+conversation-info") {
+          assert.equal(command[command.indexOf("--group") + 1], "cid-school");
+          return json({
+            success: true,
+            result: {
+              conversationInfo: {
+                openConversationId: "cid-school",
+                title: "工作通知:赣州市天骄小学",
+                singleChat: false,
+                memberCount: 4,
+              },
+            },
+          });
+        }
+        assert.equal(command[2], "+chat-messages");
+        assert.equal(command[command.indexOf("--group") + 1], "cid-school");
+        assert.equal(command.includes("--user"), false);
+        return json({ messages: [], hasMore: false });
+      },
+    });
+
+    const picked = await resolveDingTalkConversationTargets(
+      {
+        selection: "pick",
+        conversation_ids: ["cid-school"],
+        conversation_names: ["工作通知:赣州市天骄小学"],
+      },
+      client,
+    );
+    assert.deepEqual(picked, [{
+      conversation_id: "cid-school",
+      name: "工作通知:赣州市天骄小学",
+      chat_mode: "group",
+    }]);
+    await client.listMessages({ conversation_id: "cid-school", direction: "newer" });
+    assert.deepEqual(commands.map((args) => args[2]), [
+      "+recent-conversations", "+conversation-list", "+conversation-info", "+chat-messages",
+    ]);
+  });
+
+  it("does not read a picked direct chat when conversation-info has no peer", async () => {
+    const commands = [];
+    const client = new DwsCliClient({
+      spawn: async ({ command }) => {
+        commands.push(command);
+        if (command[2] === "+conversation-info") {
+          return json({
+            result: {
+              conversationInfo: {
+                openConversationId: "cid-direct",
+                title: "小钉",
+                singleChat: true,
+              },
+            },
+          });
+        }
+        return json({ conversations: [] });
+      },
+    });
+    await assert.rejects(
+      () => resolveDingTalkConversationTargets(
+        { selection: "pick", conversation_ids: ["cid-direct"] },
+        client,
+      ),
+      /Unsupported selected DingTalk direct conversation:.*peer user ID/,
+    );
+    assert.equal(commands.some((args) => args[2] === "+chat-messages"), false);
+  });
+
+  it("skips conversation-info when recent discovery already classified the conversation", async () => {
+    const commands = [];
+    const client = new DwsCliClient({
+      spawn: async ({ command }) => {
+        commands.push(command);
+        return json({
+          conversations: [{
+            openConversationId: "cid-group",
+            title: "工程群",
+            conversationType: "group",
+          }],
+        });
+      },
+    });
+    const picked = await resolveDingTalkConversationTargets(
+      { selection: "pick", conversation_ids: ["cid-group"] },
+      client,
+    );
+    assert.equal(picked[0].chat_mode, "group");
+    assert.deepEqual(commands.map((args) => args[2]), ["+recent-conversations"]);
   });
 
   it("recovers routing when recent direct metadata supplies a parsed peerUserId", async () => {
@@ -373,6 +486,13 @@ function fixtureClient(commands, recent = recentRows) {
       commands.push(command);
       if (command[2] === "+recent-conversations") {
         return json({ conversations: recent });
+      }
+      if (command[2] === "+conversation-info") {
+        const id = command[command.indexOf("--group") + 1];
+        return json({
+          success: true,
+          result: { conversationInfo: { openConversationId: id } },
+        });
       }
       assert.equal(command[2], "+conversation-list", "only discovery is allowed");
       assert.ok(command.includes("--page-all"));

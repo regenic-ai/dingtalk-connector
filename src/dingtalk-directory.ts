@@ -1,4 +1,4 @@
-import type { ConversationThread, SyncCatalogMember } from "@regenic/connector-contract";
+import type { ConversationThread } from "@regenic/connector-contract";
 import type { DingTalkImClient } from "./dingtalk-client";
 import {
   dingtalkKinds,
@@ -57,7 +57,12 @@ export function dingtalkConversationsFromThreads(
 }
 
 export function dingtalkConversationsFromCatalog(
-  members: readonly SyncCatalogMember[],
+  members: readonly {
+    stream_key: string;
+    thread_id?: string;
+    label?: string;
+    kind?: string;
+  }[],
 ): DingTalkConversation[] {
   return members.flatMap((member) => {
     const conversationId =
@@ -102,6 +107,7 @@ async function fillPickedConversations(
     mergeConversations(mergeConversations(known, directory), recent)
       .map((conversation) => [conversation.conversation_id, conversation]),
   );
+  await confirmUnclassifiedPicks(ids, listed, client);
 
   return ids.map((conversationId, index) => {
     const described = listed.get(conversationId);
@@ -123,6 +129,30 @@ async function fillPickedConversations(
       ...(described.peer_user_id ? { peer_user_id: described.peer_user_id } : {}),
     };
   });
+}
+
+async function confirmUnclassifiedPicks(
+  ids: readonly string[],
+  listed: Map<string, DingTalkConversation>,
+  client: DingTalkImClient,
+): Promise<void> {
+  if (!client.conversationInfo) {
+    return;
+  }
+  for (const conversationId of ids) {
+    if (listed.get(conversationId)?.chat_mode) {
+      continue;
+    }
+    const info = await client.conversationInfo(conversationId);
+    if (!info) {
+      continue;
+    }
+    const current = listed.get(conversationId);
+    const merged = mergeConversations(current ? [current] : [], [info])[0];
+    if (merged) {
+      listed.set(conversationId, merged);
+    }
+  }
 }
 
 function matchesKinds(

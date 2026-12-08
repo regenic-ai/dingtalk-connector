@@ -49,7 +49,7 @@ describe("DingTalk attachments", () => {
     });
     const revised = media.batch.records[0];
     assert.equal(revised.operation, "revise");
-    assert.equal(revised.external_id, "img-1");
+    assert.equal(revised.external_id, "cid-1:img-1");
     assert.equal(attachment(revised).media_type, "image/png");
     assert.equal(attachment(revised).bytes.byteLength, PNG.byteLength);
     assert.equal(media.media_pending, false);

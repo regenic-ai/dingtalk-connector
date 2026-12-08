@@ -76,6 +76,12 @@ export interface DingTalkImClient {
   listAllConversations(
     kinds?: readonly DingTalkChatMode[],
   ): Promise<DingTalkConversation[]>;
+  /**
+   * Confirms one already-selected conversation. `+conversation-list` often has
+   * only an id and a name, and `UNKNOWN_TYPE` is not a group. `singleChat: false`
+   * is the signal to read and send with `--group`.
+   */
+  conversationInfo?(conversationId: string): Promise<DingTalkConversation | undefined>;
   describeConversation(conversationId: string): DingTalkConversation | undefined;
   sendText(input: {
     conversation_id: string;
@@ -149,6 +155,23 @@ export class DwsCliClient implements DingTalkImClient {
       this.options,
     );
     return this.remember(readConversations(payload, kinds));
+  }
+
+  async conversationInfo(conversationId: string): Promise<DingTalkConversation | undefined> {
+    const id = conversationId.trim();
+    if (!id) {
+      return undefined;
+    }
+    const payload = await runDws(
+      ["chat", "+conversation-info", "--group", id],
+      this.options,
+    );
+    const parsed = conversationFromInfo(payload, id);
+    if (!parsed) {
+      return undefined;
+    }
+    this.remember([parsed]);
+    return this.describeConversation(id);
   }
 
   describeConversation(conversationId: string): DingTalkConversation | undefined {
@@ -516,6 +539,39 @@ function readConversations(
       ...(chatMode === "p2p" && peer ? { peer_user_id: peer } : {}),
     }];
   });
+}
+
+function conversationFromInfo(
+  payload: unknown,
+  conversationId: string,
+): DingTalkConversation | undefined {
+  const record = asRecord(payload);
+  const nested = asRecord(record?.result) ?? asRecord(record?.data) ?? record;
+  const info = asRecord(nested?.conversationInfo);
+  if (!info || typeof info.singleChat !== "boolean") {
+    return undefined;
+  }
+  const reportedId = stringValue(info.openConversationId);
+  if (reportedId && reportedId !== conversationId) {
+    return undefined;
+  }
+  const name = stringValue(info.title);
+  if (info.singleChat) {
+    const peer = stringValue(info.peerUserId)
+      ?? stringValue(info.peerId)
+      ?? stringValue(info.targetUserId);
+    return {
+      conversation_id: conversationId,
+      ...(name ? { name } : {}),
+      chat_mode: "p2p",
+      ...(peer ? { peer_user_id: peer } : {}),
+    };
+  }
+  return {
+    conversation_id: conversationId,
+    ...(name ? { name } : {}),
+    chat_mode: "group",
+  };
 }
 
 function readUnread(payload: unknown): DingTalkUnread[] {

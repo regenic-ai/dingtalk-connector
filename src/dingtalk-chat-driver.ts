@@ -34,7 +34,7 @@ import {
   resolveDingTalkConversationTargets,
 } from "./dingtalk-directory";
 import { dingtalkLocaleTables } from "./locales";
-import { DINGTALK_SOURCE } from "./dingtalk-message";
+import { DINGTALK_SOURCE, dingtalkChannelMessageId } from "./dingtalk-message";
 import type { DingTalkChatMode, DingTalkConversation } from "./dingtalk-message";
 import { DingTalkChatPollConnector } from "./dingtalk-chat-poll-connector";
 import { dingtalkChatPlugin } from "./plugin";
@@ -109,6 +109,33 @@ export const dingtalkChatDriver: ChannelDriver = {
       hydrate_on_open: true,
       attention: true,
     };
+  },
+
+  async startInstallation(installation, host) {
+    if (!host.push || !host.livePush) {
+      return;
+    }
+    host.livePush.start({
+      installationId: installation.id,
+      generation: installation.updated_at,
+      listStreams: () => host.get("connectors").listStreams(installation.id),
+      push: (batch) => host.push!(installation, batch),
+      resumeCursor: (streamKey) =>
+        host.ackedWatermark?.(installation, streamKey) ?? Promise.resolve(undefined),
+      pressure: () => host.pushPressure?.() ?? "ok",
+    });
+  },
+
+  async stopInstallation(installation, host) {
+    host.livePush?.stop(installation.id);
+  },
+
+  async mountCatalogStreams(installation, host, env, members) {
+    const conversations = dingtalkConversationsFromCatalog(members);
+    if (conversations.length === 0) {
+      return;
+    }
+    await mountConversations(host, installation, conversations, clientFor(env));
   },
 
   locales() {
@@ -402,9 +429,10 @@ export const dingtalkChatDriver: ChannelDriver = {
       return;
     }
     try {
+      const messageId = dingtalkChannelMessageId(thread.target, ack.last_read_external_id);
       await clientFor(env).markRead({
         conversation_id: thread.target,
-        message_id: ack.last_read_external_id,
+        ...(messageId ? { message_id: messageId } : {}),
       });
     } catch {
       // Leaving the badge is safer than failing the open.
