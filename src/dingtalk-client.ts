@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -22,6 +22,7 @@ import type { DingTalkDownloadedFile, DingTalkDownloadType } from "./dingtalk-me
 export { DingTalkCliError };
 
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 
 async function firstFile(directory: string): Promise<string | undefined> {
   const entries = await readdir(directory, { recursive: true });
@@ -67,6 +68,27 @@ export interface DingTalkMemberPage {
   complete: boolean;
 }
 
+export interface DingTalkSendFile {
+  filename: string;
+  bytes: Uint8Array;
+}
+
+/** `--text`, `--markdown` and `--file` are mutually exclusive on `+messages-send`. */
+export interface DingTalkSendInput {
+  conversation_id: string;
+  chat_mode?: DingTalkChatMode;
+  peer_user_id?: string;
+  text?: string;
+  /** Local images are `![alt](./name)` inside this body. `local_files` are written beside it. */
+  markdown?: string;
+  local_files?: readonly DingTalkSendFile[];
+  /** One ordinary file. Audio and video bytes use this too, not a voice message. */
+  file?: DingTalkSendFile;
+  idempotency_key?: string;
+  at_open_dingtalk_ids?: readonly string[];
+  at_all?: boolean;
+}
+
 export interface DingTalkSendResult {
   /** openMessageId when dws reports one, else its openTaskId or our idempotency key. */
   message_id: string;
@@ -94,15 +116,7 @@ export interface DingTalkImClient {
   describeConversation(conversationId: string): DingTalkConversation | undefined;
   /** Full member list. `complete: false` means names must not be turned into mentions. */
   listChatMembers?(conversationId: string): Promise<DingTalkMemberPage>;
-  sendText(input: {
-    conversation_id: string;
-    chat_mode?: DingTalkChatMode;
-    peer_user_id?: string;
-    text: string;
-    idempotency_key?: string;
-    at_open_dingtalk_ids?: readonly string[];
-    at_all?: boolean;
-  }): Promise<DingTalkSendResult>;
+  sendText(input: DingTalkSendInput): Promise<DingTalkSendResult>;
   selfUserId(): Promise<string | undefined>;
   /** Every id dws uses for the logged-in user. Optional so older test doubles still work. */
   selfIdentityIds?(): Promise<readonly string[]>;
@@ -202,41 +216,49 @@ export class DwsCliClient implements DingTalkImClient {
     return readChatMembers(payload);
   }
 
-  async sendText(input: {
-    conversation_id: string;
-    chat_mode?: DingTalkChatMode;
-    peer_user_id?: string;
-    text: string;
-    idempotency_key?: string;
-    at_open_dingtalk_ids?: readonly string[];
-    at_all?: boolean;
-  }): Promise<DingTalkSendResult> {
+  async sendText(input: DingTalkSendInput): Promise<DingTalkSendResult> {
     const key = input.idempotency_key?.trim() || randomUUID();
-    const args = [
-      "chat",
-      "+messages-send",
-      "--as",
-      "user",
-      ...this.routingArgs(input),
-      "--text",
-      input.text,
-      ...(input.at_open_dingtalk_ids?.length
-        ? ["--at-open-dingtalk-ids", input.at_open_dingtalk_ids.join(",")]
-        : []),
-      ...(input.at_all ? ["--at-all"] : []),
-      "--idempotency-key",
-      key,
-      "--ai-tag=false",
-      "--yes",
-    ];
-    const payload = await runDws(args, this.options);
-    const taskId = findString(payload, ["openTaskId", "taskId"]);
-    const messageId = sentMessageId(payload, key, taskId)
-      ?? (taskId ? await this.messageIdForTask(taskId) : undefined);
-    if (messageId) {
-      return { message_id: messageId, channel_message_id: messageId };
+    const body = sendBodyArgs(input);
+    const directory = body.files.length > 0
+      ? await mkdtemp(join(tmpdir(), "regenic-dingtalk-up-"))
+      : undefined;
+    try {
+      if (directory) {
+        for (const file of body.files) {
+          await writeFile(join(directory, file.filename), file.bytes);
+        }
+      }
+      const args = [
+        "chat",
+        "+messages-send",
+        "--as",
+        "user",
+        ...this.routingArgs(input),
+        ...body.args,
+        ...(input.at_open_dingtalk_ids?.length
+          ? ["--at-open-dingtalk-ids", input.at_open_dingtalk_ids.join(",")]
+          : []),
+        ...(input.at_all ? ["--at-all"] : []),
+        "--idempotency-key",
+        key,
+        "--ai-tag=false",
+        "--yes",
+      ];
+      const payload = await runDws(args, directory
+        ? { ...this.options, cwd: directory, timeout_ms: UPLOAD_TIMEOUT_MS }
+        : this.options);
+      const taskId = findString(payload, ["openTaskId", "taskId"]);
+      const messageId = sentMessageId(payload, key, taskId)
+        ?? (taskId ? await this.messageIdForTask(taskId) : undefined);
+      if (messageId) {
+        return { message_id: messageId, channel_message_id: messageId };
+      }
+      return { message_id: taskId ?? key };
+    } finally {
+      if (directory) {
+        await rm(directory, { recursive: true, force: true });
+      }
     }
-    return { message_id: taskId ?? key };
   }
 
   /** A send often returns only openTaskId. History uses openMessageId, so the two must be joined. */
@@ -430,6 +452,47 @@ export function dwsClientFor(options: DwsRunOptions = {}): DingTalkImClient {
     sharedKey = key;
   }
   return shared;
+}
+
+function sendBodyArgs(input: DingTalkSendInput): { args: string[]; files: DingTalkSendFile[] } {
+  const markdown = input.markdown?.trim();
+  const text = input.text?.trim();
+  const file = input.file ? namedSendFile(input.file) : undefined;
+  const images = (input.local_files ?? []).map(namedSendFile);
+  const chosen = [markdown, text, file].filter((item) => item !== undefined && item !== "");
+  if (chosen.length !== 1) {
+    throw new DingTalkCliError("DingTalk send needs one of text, markdown, or a file");
+  }
+  if (images.length > 0 && !markdown) {
+    throw new DingTalkCliError("DingTalk images belong in the markdown body");
+  }
+  if (file) {
+    return {
+      args: ["--msg-type", "file", "--file", `./${file.filename}`],
+      files: [file],
+    };
+  }
+  if (markdown) {
+    return { args: ["--markdown", input.markdown ?? markdown], files: images };
+  }
+  return { args: ["--text", input.text ?? text ?? ""], files: [] };
+}
+
+function namedSendFile(file: DingTalkSendFile): DingTalkSendFile {
+  const filename = file.filename.trim();
+  if (
+    !filename
+    || filename.includes("/")
+    || filename.includes("\\")
+    || filename === "."
+    || filename === ".."
+  ) {
+    throw new DingTalkCliError("DingTalk attachment name is not a relative file");
+  }
+  if (file.bytes.byteLength === 0) {
+    throw new DingTalkCliError("DingTalk send dropped an attachment without bytes");
+  }
+  return { filename, bytes: file.bytes };
 }
 
 function authLooksReady(payload: unknown): boolean {

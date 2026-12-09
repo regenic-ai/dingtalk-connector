@@ -6,12 +6,10 @@ Regenic 的钉钉会话连接器。走 DingTalk Workspace CLI（`dws`），以�
 
 - 历史：`dws chat +chat-messages --group <cid>`。单聊若有对方 userId 则用 `--user`，没有时仍用会话 ID 的 `--group` 读取。用 `--time` 加 `--direction older|newer` 按时间边界翻页，每页 50 条。群和单聊都以 `会话ID:消息ID` 入库，同一个聊天合成一个会话；本机回复是 `会话ID:out:消息ID`，并进同一会话。升级前已经按裸消息 ID 入库的游标会改写一次：旧编号撤回，同一条消息改记到会话 ID 下。已读回执如果落在本机发送记录上，改去标历史里的最新一条，不用任务号。
 - 会话：最近活跃用 `+recent-conversations`，全部用 `+conversation-list --page-all`。自选会话在这两份列表里都分不出群或单聊时，再查 `+conversation-info --group <id>`。
-- 回复：`+messages-send --as user --text --ai-tag=false`，带 `--idempotency-key`，重试不会重复发送。关掉 AI 角标后，钉钉里显示为本人发送，而不是「通过 AI 发送」。群里的 `@名字` 在成员列表完整、且这个名字只对应一个人时，换成 `<@openDingTalkId>` 并带上 `--at-open-dingtalk-ids`；`@所有人` 带 `--at-all`。对不上的名字保持原文，不会猜一个人。发送结果如果只有 `openTaskId`，再用 `+messages-query-send-status` 取 `openMessageId`，这样同步回来的同一条会并到本机发出的那条上。
+- 回复：`+messages-send --as user --ai-tag=false`，带 `--idempotency-key`，重试不会重复发送。关掉 AI 角标后，钉钉里显示为本人发送，而不是「通过 AI 发送」。纯文本用 `--text`。png、jpeg、gif、webp 和文字放在同一条 `--markdown` 里，图片写成 `![说明](./文件名)`，由 dws 上传。pdf、txt、md、csv、json、zip 以及其它非图片附件各发一条 `--msg-type file --file`。语音和视频字节也按普通文件发出，不发成语音条。群里的 `@名字` 在成员列表完整、且这个名字只对应一个人时，换成 `<@openDingTalkId>` 并带上 `--at-open-dingtalk-ids`；`@所有人` 带 `--at-all`。对不上的名字保持原文，不会猜一个人。发送结果如果只有 `openTaskId`，再用 `+messages-query-send-status` 取 `openMessageId`，这样同步回来的同一条会并到本机发出的那条上。单个附件上限 8 MB。
 - 未读和已读：`+unread-chats`、`+conversation-mark-read --conversation-id --message-id`。
 
-- 附件：图片、文件、语音先以 `[image]`、`[file] 文件名` 加附件指针入库，再在媒体通道里用 `+messages-resource-download` 下载，以 `revise` 把文件补回原消息。单个文件上限 8 MB，失败按 1s、4s、16s… 退避重试 5 次。待下载队列存在 `~/.regenic/dingtalk-media-jobs`（可用 `REGENIC_DINGTALK_MEDIA_JOBS_DIR` 改位置），重启后继续。
-
-回复只支持文本，和飞书连接器一致。
+- 附件：收到的图片、文件、语音和视频先以占位文字加附件指针入库，再在媒体通道里用 `+messages-resource-download` 下载，以 `revise` 把文件补回原消息。单个文件上限 8 MB，失败按 1s、4s、16s… 退避重试 5 次。待下载队列存在 `~/.regenic/dingtalk-media-jobs`（可用 `REGENIC_DINGTALK_MEDIA_JOBS_DIR` 改位置），重启后继续。已发出的消息不能编辑，也不能撤回。
 
 ## 准备
 

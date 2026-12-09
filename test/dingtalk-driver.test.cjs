@@ -49,13 +49,13 @@ describe("dingtalkChatPlugin", () => {
 });
 
 describe("DingTalkChatEgress", () => {
-  it("sends text and refuses an attachment", async () => {
+  it("sends text, an inline image, and a file", async () => {
     const calls = [];
     const egress = new DingTalkChatEgress({
       ...idleClient(),
       async sendText(input) {
         calls.push(input);
-        return { message_id: "sent-1" };
+        return { message_id: `sent-${calls.length}`, channel_message_id: `msg-${calls.length}` };
       },
     }, {
       installation_id: "ding-1",
@@ -64,22 +64,44 @@ describe("DingTalkChatEgress", () => {
     });
     const receipt = await egress.send({
       installation_id: "ding-1",
-      content: [{ role: "body", media_type: "text/plain", text: "收到" }],
+      idempotency_key: "k-1",
+      content: [
+        { role: "body", media_type: "text/plain", text: "看图" },
+        {
+          role: "attachment",
+          media_type: "image/png",
+          source_filename: "photo.png",
+          bytes: Uint8Array.from([1, 2, 3]),
+        },
+        {
+          role: "attachment",
+          media_type: "application/pdf",
+          source_filename: "周报.pdf",
+          bytes: Uint8Array.from([4]),
+        },
+      ],
     });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].markdown, "看图\n\n![0-photo.png](./0-photo.png)");
+    assert.equal(calls[0].local_files[0].filename, "0-photo.png");
+    assert.equal(calls[0].idempotency_key, "k-1");
+    assert.equal(calls[0].text, undefined);
+    assert.equal(calls[1].file.filename, "1-周报.pdf");
+    assert.equal(calls[1].idempotency_key, "k-1:file:0");
     assert.equal(receipt.rpc_id, "sent-1");
-    assert.equal(calls[0].text, "收到");
-    assert.equal(calls[0].at_open_dingtalk_ids, undefined);
+    assert.deepEqual(receipt.channel_message_ids, ["msg-1", "msg-2"]);
     await assert.rejects(
       () => egress.send({
         installation_id: "ding-1",
         content: [{
           role: "attachment",
           media_type: "image/png",
-          bytes: new Uint8Array([1]),
+          bytes: new Uint8Array(),
         }],
       }),
       (error) => error instanceof DingTalkCliError,
     );
+    assert.equal(calls.length, 2);
   });
 
   it("turns a unique group nickname into a DingTalk mention", async () => {
@@ -416,6 +438,47 @@ describe("DwsCliClient", () => {
     assert.equal(calls, 2);
     await client.selfIdentityIds();
     assert.equal(calls, 2);
+  });
+
+  it("writes an image and a file into the dws working directory", async () => {
+    const { readFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const commands = [];
+    const client = new DwsCliClient({
+      spawn: async (input) => {
+        commands.push(input.command);
+        const joined = input.command.join(" ");
+        if (joined.includes("--markdown")) {
+          const markdown = input.command[input.command.indexOf("--markdown") + 1];
+          assert.equal(markdown, "看图\n\n![0-photo.png](./0-photo.png)");
+          assert.equal((await readFile(join(input.cwd, "0-photo.png"))).length, 3);
+        }
+        if (joined.includes("--file")) {
+          assert.equal(input.command[input.command.indexOf("--msg-type") + 1], "file");
+          assert.equal(input.command[input.command.indexOf("--file") + 1], "./0-notes.txt");
+          assert.equal((await readFile(join(input.cwd, "0-notes.txt"))).length, 1);
+        }
+        return json({
+          result: { openMessageId: joined.includes("--file") ? "msg-file" : "msg-img" },
+        });
+      },
+    });
+    const image = await client.sendText({
+      conversation_id: "cid-1",
+      markdown: "看图\n\n![0-photo.png](./0-photo.png)",
+      local_files: [{ filename: "0-photo.png", bytes: Uint8Array.from([1, 2, 3]) }],
+      idempotency_key: "k-img",
+    });
+    const file = await client.sendText({
+      conversation_id: "cid-1",
+      file: { filename: "0-notes.txt", bytes: Uint8Array.from([4]) },
+      idempotency_key: "k-file",
+    });
+    assert.equal(image.channel_message_id, "msg-img");
+    assert.equal(file.channel_message_id, "msg-file");
+    assert.equal(commands[0].includes("--text"), false);
+    assert.equal(commands[0].includes("--ai-tag=false"), true);
+    assert.equal(commands[1].includes("--markdown"), false);
   });
 
   it("joins a send task to the history message id", async () => {
