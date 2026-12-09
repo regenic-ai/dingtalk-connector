@@ -64,21 +64,21 @@ export class DingTalkChatEgress implements EgressAdapter {
         ...(mentions.at_all ? { at_all: true } : {}),
         ...(intent.idempotency_key ? { idempotency_key: intent.idempotency_key } : {}),
       };
-      sent.push(parts.images.length > 0
-        ? await this.client.sendText({
+      await this.deliver(sent, () => parts.images.length > 0
+        ? this.client.sendText({
             ...target,
             markdown: markdownWithImages(mentions.text, parts.images),
             local_files: parts.images,
             ...mentionFlags,
           })
-        : await this.client.sendText({
+        : this.client.sendText({
             ...target,
             text: mentions.text,
             ...mentionFlags,
           }));
     }
     for (const [index, file] of parts.files.entries()) {
-      sent.push(await this.client.sendText({
+      await this.deliver(sent, () => this.client.sendText({
         ...target,
         file,
         ...(intent.idempotency_key
@@ -98,6 +98,23 @@ export class DingTalkChatEgress implements EgressAdapter {
       rpc_id: rpcId,
       ...(channelMessageIds.length > 0 ? { channel_message_ids: channelMessageIds } : {}),
     };
+  }
+
+  /**
+   * A later file must still be attempted after an earlier one is already in
+   * the chat. The host will not retry a request once this method throws.
+   */
+  private async deliver(
+    sent: DingTalkSendResult[],
+    send: () => Promise<DingTalkSendResult>,
+  ): Promise<void> {
+    try {
+      sent.push(await send());
+    } catch (error) {
+      if (sent.length === 0) {
+        throw error;
+      }
+    }
   }
 
   /**
@@ -193,7 +210,40 @@ function fallbackFilename(mediaType: string): string {
   return "attachment";
 }
 
+const MAX_UPLOAD_NAME = 120;
+
 function uploadName(name: string, index: number, fallback: string): string {
-  const base = name.replace(/[/\\]/g, "").replace(/^\.+/g, "").trim().slice(0, 80);
-  return `${index}-${base.length > 0 ? base : fallback}`;
+  const prefix = `${index}-`;
+  const ext = fileExtension(name) ?? fileExtension(fallback) ?? "";
+  const stemSource = ext && name.toLowerCase().endsWith(ext)
+    ? name.slice(0, name.length - ext.length)
+    : name;
+  let stem = safeStem(stemSource);
+  if (!stem) {
+    stem = safeStem(ext ? fallback.slice(0, fallback.length - ext.length) : fallback) || "file";
+  }
+  const room = MAX_UPLOAD_NAME - prefix.length - ext.length;
+  if (room < 1) {
+    return `${prefix}file`.slice(0, MAX_UPLOAD_NAME);
+  }
+  if (stem.length > room) {
+    stem = stem.slice(0, room).replace(/-+$/g, "") || "file";
+  }
+  return `${prefix}${stem}${ext}`;
+}
+
+function fileExtension(name: string): string | undefined {
+  const match = name.replace(/[/\\]/g, "").trim().toLowerCase().match(/(\.[a-z0-9]{1,8})$/);
+  return match?.[1];
+}
+
+/** Markdown destinations end at a space or `)`. The written file uses this same name. */
+function safeStem(value: string): string {
+  return value
+    .replace(/[/\\]/g, "")
+    .replace(/^\.+/g, "")
+    .replace(/[\u0000-\u001f]/g, "")
+    .replace(/[\s()[\]<>]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }

@@ -104,6 +104,88 @@ describe("DingTalkChatEgress", () => {
     assert.equal(calls.length, 2);
   });
 
+  it("keeps a screenshot name inside the markdown link and the extension on a long name", async () => {
+    const calls = [];
+    const egress = new DingTalkChatEgress({
+      ...idleClient(),
+      async sendText(input) {
+        calls.push(input);
+        return { message_id: "sent-1", channel_message_id: "msg-1" };
+      },
+    }, {
+      installation_id: "ding-1",
+      conversation_id: "cid-1",
+      chat_mode: "group",
+    });
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{
+        role: "attachment",
+        media_type: "image/png",
+        source_filename: "Screenshot 2026-12-09 at 2.28.00 PM.png",
+        bytes: Uint8Array.from([1]),
+      }],
+    });
+    const shot = "0-Screenshot-2026-12-09-at-2.28.00-PM.png";
+    assert.equal(calls[0].local_files[0].filename, shot);
+    assert.equal(calls[0].markdown, `![${shot}](./${shot})`);
+
+    const long = `${"甲".repeat(200)}.png`;
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{
+        role: "attachment",
+        media_type: "image/png",
+        source_filename: long,
+        bytes: Uint8Array.from([1]),
+      }],
+    });
+    const stored = calls[1].local_files[0].filename;
+    assert.equal(stored.endsWith(".png"), true);
+    assert.equal(stored.length <= 120, true);
+    assert.equal(stored.includes(" "), false);
+  });
+
+  it("sends the later file after an earlier file fails", async () => {
+    const calls = [];
+    let failNext = false;
+    const egress = new DingTalkChatEgress({
+      ...idleClient(),
+      async sendText(input) {
+        if (failNext || input.file?.filename.endsWith("b.pdf")) {
+          throw new Error("network");
+        }
+        calls.push(input);
+        return { message_id: `sent-${calls.length}`, channel_message_id: `msg-${calls.length}` };
+      },
+    }, {
+      installation_id: "ding-1",
+      conversation_id: "cid-1",
+      chat_mode: "group",
+    });
+    const receipt = await egress.send({
+      installation_id: "ding-1",
+      idempotency_key: "k-1",
+      content: [
+        { role: "body", media_type: "text/plain", text: "两份" },
+        { role: "attachment", media_type: "application/pdf", source_filename: "a.pdf", bytes: Uint8Array.from([1]) },
+        { role: "attachment", media_type: "application/pdf", source_filename: "b.pdf", bytes: Uint8Array.from([2]) },
+        { role: "attachment", media_type: "application/pdf", source_filename: "c.pdf", bytes: Uint8Array.from([3]) },
+      ],
+    });
+    assert.deepEqual(calls.map((call) => call.file?.filename ?? call.text), ["两份", "0-a.pdf", "2-c.pdf"]);
+    assert.equal(receipt.rpc_id, "sent-1");
+    assert.deepEqual(receipt.channel_message_ids, ["msg-1", "msg-2", "msg-3"]);
+    failNext = true;
+    await assert.rejects(
+      () => egress.send({
+        installation_id: "ding-1",
+        content: [{ role: "body", media_type: "text/plain", text: "失败" }],
+      }),
+      /network/,
+    );
+  });
+
   it("turns a unique group nickname into a DingTalk mention", async () => {
     const calls = [];
     const listed = [];
