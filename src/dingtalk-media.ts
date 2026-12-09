@@ -101,13 +101,23 @@ export function enqueueMediaJobs(
   messages: readonly DingTalkInboundMessage[],
   conversationId: string,
 ): DingTalkMediaJob[] {
-  const jobs = [...current];
-  const seen = new Set(jobs.map((job) => job.message.msg_id));
+  const jobs = current.map((job) => ({ ...job }));
+  const indexById = new Map(jobs.map((job, index) => [job.message.msg_id, index]));
   for (const message of messages) {
-    if (!message.resources?.length || seen.has(message.msg_id)) {
+    if (!message.resources?.length) {
       continue;
     }
-    seen.add(message.msg_id);
+    const existing = indexById.get(message.msg_id);
+    if (existing !== undefined) {
+      const job = jobs[existing];
+      jobs[existing] = {
+        ...job,
+        message,
+        external_id: job.external_id ?? dingtalkRecordExternalId(conversationId, message.msg_id),
+      };
+      continue;
+    }
+    indexById.set(message.msg_id, jobs.length);
     jobs.push({
       message,
       attempts: 0,

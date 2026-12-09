@@ -522,10 +522,14 @@ export function messageFromCli(
   const messageId = stringValue(record.messageId) ?? stringValue(record.openMessageId) ?? stringValue(record.msgId);
   const conversationId = stringValue(record.conversationId) ?? fallbackConversationId;
   const msgType = stringValue(record.messageType) ?? stringValue(record.msgtype) ?? "text";
-  const resources = resourceRefs(record.resourceRefs);
-  const text = messageText(record) ?? placeholderText(msgType, resources);
+  const rawText = messageText(record) ?? "";
+  const resources = withoutPlaceholderResources(resourceRefs(record.resourceRefs), rawText);
+  const stripped = stripImagePlaceholders(rawText);
+  const removedPlaceholder = stripped !== rawText.trim();
+  const text = stripped
+    || (removedPlaceholder && resources.length > 0 ? "" : placeholderText(msgType, resources) ?? "");
   const createAt = timeToMillis(record.createTime ?? record.createAt);
-  if (!messageId || !conversationId || !text || createAt === undefined) {
+  if (!messageId || !conversationId || createAt === undefined || (!text && resources.length === 0)) {
     return undefined;
   }
   const senderId = stringValue(record.senderId) ?? stringValue(asRecord(record.sender)?.id) ?? stringValue(record.sender);
@@ -604,6 +608,41 @@ function messageText(record: Record<string, unknown>): string | undefined {
   }
   const text = asRecord(record.text);
   return stringValue(text?.content);
+}
+
+/** dws projects one image as `[图片消息](mediaId=…)`, then also lists that id and the real image. */
+const IMAGE_PLACEHOLDER = "\\[(?:图片消息|图片)\\]\\(mediaId=([^\\s)]+)\\)";
+
+function imagePlaceholderPattern(): RegExp {
+  return new RegExp(IMAGE_PLACEHOLDER, "gu");
+}
+
+function imagePlaceholderIds(text: string): Set<string> {
+  return new Set(
+    [...text.matchAll(imagePlaceholderPattern())]
+      .map((match) => match[1])
+      .filter((id): id is string => Boolean(id)),
+  );
+}
+
+function stripImagePlaceholders(text: string): string {
+  return text
+    .replace(imagePlaceholderPattern(), "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function withoutPlaceholderResources(
+  resources: DingTalkResourceRef[],
+  text: string,
+): DingTalkResourceRef[] {
+  const cited = imagePlaceholderIds(text);
+  if (cited.size === 0) {
+    return resources;
+  }
+  const rest = resources.filter((ref) => !cited.has(ref.resource_id));
+  return rest.length > 0 ? rest : resources;
 }
 
 function senderType(record: Record<string, unknown>): string | undefined {

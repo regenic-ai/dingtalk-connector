@@ -210,31 +210,83 @@ function fallbackFilename(mediaType: string): string {
   return "attachment";
 }
 
-const MAX_UPLOAD_NAME = 120;
+/** macOS and Linux limit one path component to 255 bytes, not 255 characters. */
+const MAX_UPLOAD_NAME_BYTES = 255;
+
+const IMAGE_SUFFIXES = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
+
+const FILE_SUFFIXES = new Set([
+  ".pdf", ".txt", ".md", ".csv", ".json", ".zip",
+  ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp",
+]);
 
 function uploadName(name: string, index: number, fallback: string): string {
   const prefix = `${index}-`;
-  const ext = fileExtension(name) ?? fileExtension(fallback) ?? "";
-  const stemSource = ext && name.toLowerCase().endsWith(ext)
-    ? name.slice(0, name.length - ext.length)
-    : name;
-  let stem = safeStem(stemSource);
+  const ext = chooseExtension(name, fallback);
+  let stem = safeStem(stemWithoutSuffix(name, ext));
   if (!stem) {
-    stem = safeStem(ext ? fallback.slice(0, fallback.length - ext.length) : fallback) || "file";
+    stem = safeStem(stemWithoutSuffix(fallback, ext)) || "file";
   }
-  const room = MAX_UPLOAD_NAME - prefix.length - ext.length;
+  const room = MAX_UPLOAD_NAME_BYTES - Buffer.byteLength(prefix) - Buffer.byteLength(ext);
   if (room < 1) {
-    return `${prefix}file`.slice(0, MAX_UPLOAD_NAME);
+    return trimToBytes(`${prefix}file`, MAX_UPLOAD_NAME_BYTES);
   }
-  if (stem.length > room) {
-    stem = stem.slice(0, room).replace(/-+$/g, "") || "file";
+  stem = trimToBytes(stem, room).replace(/-+$/u, "");
+  if (!stem || Buffer.byteLength(stem) > room) {
+    stem = trimToBytes("file", room) || "f";
   }
   return `${prefix}${stem}${ext}`;
 }
 
-function fileExtension(name: string): string | undefined {
+/**
+ * dws checks an image's suffix against its bytes. A trailing token such as
+ * `.v2` or `.00` is not a suffix, so the media type's suffix is used instead.
+ */
+function chooseExtension(name: string, fallback: string): string {
+  const fromName = trailingSuffix(name);
+  const fromFallback = trailingSuffix(fallback);
+  if (fromFallback && IMAGE_SUFFIXES.has(fromFallback)) {
+    if (fromName && sameImageSuffix(fromName, fromFallback)) return fromName;
+    return fromFallback;
+  }
+  if (fromName && FILE_SUFFIXES.has(fromName)) return fromName;
+  return fromFallback ?? "";
+}
+
+function sameImageSuffix(actual: string, expected: string): boolean {
+  if (actual === expected) return true;
+  const jpeg = new Set([".jpg", ".jpeg"]);
+  return jpeg.has(actual) && jpeg.has(expected);
+}
+
+function trailingSuffix(name: string): string | undefined {
   const match = name.replace(/[/\\]/g, "").trim().toLowerCase().match(/(\.[a-z0-9]{1,8})$/);
   return match?.[1];
+}
+
+function stemWithoutSuffix(name: string, ext: string): string {
+  const suffix = trailingSuffix(name);
+  if (!suffix || !name.toLowerCase().endsWith(suffix)) return name;
+  if (suffix === ext || (IMAGE_SUFFIXES.has(suffix) && sameImageSuffix(suffix, ext))) {
+    return name.slice(0, name.length - suffix.length);
+  }
+  if (FILE_SUFFIXES.has(suffix)) {
+    return name.slice(0, name.length - suffix.length);
+  }
+  return name;
+}
+
+function trimToBytes(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value) <= maxBytes) return value;
+  let used = 0;
+  let result = "";
+  for (const char of value) {
+    const size = Buffer.byteLength(char);
+    if (used + size > maxBytes) break;
+    result += char;
+    used += size;
+  }
+  return result;
 }
 
 /** Markdown destinations end at a space or `)`. The written file uses this same name. */

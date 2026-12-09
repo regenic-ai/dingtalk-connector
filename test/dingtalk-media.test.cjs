@@ -7,6 +7,7 @@ const { DingTalkChatPollConnector } = require("../dist/dingtalk-chat-poll-connec
 const { DwsCliClient } = require("../dist/dingtalk-client");
 const {
   clearDingTalkMediaJobsForTests,
+  enqueueMediaJobs,
   loadDingTalkMediaJobs,
   saveDingTalkMediaJobs,
   setDingTalkMediaJobsRootForTests,
@@ -15,6 +16,36 @@ const {
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 describe("DingTalk attachments", () => {
+  it("replaces a queued image with the freshly parsed message", () => {
+    const stale = {
+      msg_id: "img-1",
+      conversation_id: "cid-1",
+      create_at: 1,
+      sender_id: "staff-1",
+      text: "[图片消息](mediaId=$old)",
+      msg_type: "text",
+      resources: [
+        { resource_id: "$old", type: "mediaId" },
+        { resource_id: "@pic", type: "mediaId" },
+      ],
+    };
+    const fresh = {
+      ...stale,
+      text: "",
+      resources: [{ resource_id: "@pic", type: "mediaId" }],
+    };
+    const next = enqueueMediaJobs(
+      [{ message: stale, attempts: 2, external_id: "cid-1:img-1" }],
+      [fresh],
+      "cid-1",
+    );
+    assert.equal(next.length, 1);
+    assert.equal(next[0].attempts, 2);
+    assert.equal(next[0].external_id, "cid-1:img-1");
+    assert.equal(next[0].message.text, "");
+    assert.deepEqual(next[0].message.resources, fresh.resources);
+  });
+
   beforeEach(async () => {
     setDingTalkMediaJobsRootForTests(await mkdtemp(join(tmpdir(), "dingtalk-media-test-")));
   });

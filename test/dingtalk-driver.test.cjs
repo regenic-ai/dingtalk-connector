@@ -104,7 +104,7 @@ describe("DingTalkChatEgress", () => {
     assert.equal(calls.length, 2);
   });
 
-  it("keeps a screenshot name inside the markdown link and the extension on a long name", async () => {
+  it("keeps a real image suffix and stays within one path component", async () => {
     const calls = [];
     const egress = new DingTalkChatEgress({
       ...idleClient(),
@@ -142,8 +142,45 @@ describe("DingTalkChatEgress", () => {
     });
     const stored = calls[1].local_files[0].filename;
     assert.equal(stored.endsWith(".png"), true);
-    assert.equal(stored.length <= 120, true);
+    assert.equal(Buffer.byteLength(stored) <= 255, true);
     assert.equal(stored.includes(" "), false);
+    assert.equal(calls[1].markdown, `![${stored}](./${stored})`);
+
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{
+        role: "attachment",
+        media_type: "image/png",
+        source_filename: "design.v2",
+        bytes: Uint8Array.from([1]),
+      }],
+    });
+    assert.equal(calls[2].local_files[0].filename, "0-design.v2.png");
+    assert.equal(calls[2].markdown, "![0-design.v2.png](./0-design.v2.png)");
+
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{
+        role: "attachment",
+        media_type: "image/png",
+        source_filename: "Screenshot 2026-12-09 at 2.28.00",
+        bytes: Uint8Array.from([1]),
+      }],
+    });
+    const unsuffixed = "0-Screenshot-2026-12-09-at-2.28.00.png";
+    assert.equal(calls[3].local_files[0].filename, unsuffixed);
+    assert.equal(calls[3].markdown, `![${unsuffixed}](./${unsuffixed})`);
+
+    await egress.send({
+      installation_id: "ding-1",
+      content: [{
+        role: "attachment",
+        media_type: "image/jpeg",
+        source_filename: "photo.jpeg",
+        bytes: Uint8Array.from([1]),
+      }],
+    });
+    assert.equal(calls[4].local_files[0].filename, "0-photo.jpeg");
   });
 
   it("sends the later file after an earlier file fails", async () => {

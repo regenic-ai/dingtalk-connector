@@ -117,6 +117,33 @@ describe("dws message parsing", () => {
     assert.equal(plan.at_all, false);
   });
 
+  it("keeps one image when dws repeats the picture placeholder and its media id", () => {
+    const message = messageFromCli({
+      messageId: "msg-img",
+      senderId: "staff-1",
+      text: "[图片消息](mediaId=$iwEcAqNqcGcDAQTRBJIF0QGGBrDYKNRFbhKppAroCpX4E4sAB)",
+      resourceRefs: [
+        { type: "mediaId", resourceId: "$iwEcAqNqcGcDAQTRBJIF0QGGBrDYKNRFbhKppAroCpX4E4sAB" },
+        { type: "mediaId", resourceId: "@lQDPJw1hAUjTetnNAYbNBJKw2CjURW4SqaQK6AqV", contentType: "image" },
+      ],
+      createTime: 10,
+    }, "cid-group");
+    assert.equal(message.text, "");
+    assert.deepEqual(message.resources, [
+      { resource_id: "@lQDPJw1hAUjTetnNAYbNBJKw2CjURW4SqaQK6AqV", type: "mediaId" },
+    ]);
+
+    const caption = messageFromCli({
+      messageId: "msg-caption",
+      senderId: "staff-1",
+      text: "看这张\n[图片](mediaId=$only)",
+      resourceRefs: [{ type: "mediaId", resourceId: "$only" }],
+      createTime: 10,
+    }, "cid-group");
+    assert.equal(caption.text, "看这张");
+    assert.deepEqual(caption.resources, [{ resource_id: "$only", type: "mediaId" }]);
+  });
+
   it("drops a row with neither text nor media", () => {
     assert.equal(messageFromCli({
       messageId: "msg-5",

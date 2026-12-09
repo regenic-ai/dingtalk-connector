@@ -308,10 +308,11 @@ export const dingtalkChatDriver: ChannelDriver = {
       host.get("connectors").listStreams(installation.id),
     ).find((conversation) => conversation.conversation_id === thread.target);
     const described = client.describeConversation(thread.target);
-    const picked = dingtalkSelection(installation.config) === "pick"
+    const known = [mounted, described].find(hasConversationRouting);
+    const picked = dingtalkSelection(installation.config) === "pick" && !known
       ? (await resolveDingTalkConversationTargets(installation.config, client))
         .find((conversation) => conversation.conversation_id === thread.target)
-      : undefined;
+      : known;
     const streams = await mountConversations(
       host,
       installation,
@@ -518,6 +519,13 @@ function conversationsFromStreams(streams: readonly ConnectorStream[]): DingTalk
       },
     ];
   });
+}
+
+function hasConversationRouting(conversation: DingTalkConversation | undefined): boolean {
+  if (!conversation?.chat_mode) {
+    return false;
+  }
+  return conversation.chat_mode !== "p2p" || Boolean(conversation.peer_user_id?.trim());
 }
 
 function mergeKnown(...groups: DingTalkConversation[][]): DingTalkConversation[] {

@@ -453,6 +453,7 @@ export class DingTalkChatPollConnector {
     ctx: PollContext,
   ): Promise<ContentPart[]> {
     const parts: ContentPart[] = [];
+    const seenBytes = new Set<string>();
     for (const ref of message.resources ?? []) {
       let part: ContentPart | undefined;
       try {
@@ -468,6 +469,14 @@ export class DingTalkChatPollConnector {
         if (ctx.signal?.aborted) {
           throw error;
         }
+      }
+      const bytes = part?.bytes;
+      if (bytes && bytes.byteLength > 0) {
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        if (seenBytes.has(hash)) {
+          continue;
+        }
+        seenBytes.add(hash);
       }
       parts.push(part ?? pointerAttachment(ref, message.msg_type));
     }
@@ -502,7 +511,7 @@ export class DingTalkChatPollConnector {
         scope_name: message.conversation_title ?? this.conversationName,
         ...(conversationKind ? { conversation_kind: conversationKind } : {}),
         ...(message.thread_id ? { thread_id: message.thread_id } : {}),
-        text: message.text,
+        ...(message.text ? { text: message.text } : {}),
         ...(attachments.length > 0 ? { content: attachments } : {}),
       }),
       operation,
