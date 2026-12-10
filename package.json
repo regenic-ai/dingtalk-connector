@@ -1,5 +1,5 @@
 {
-  "name": "@regenic/dingtalk-connector",
+  "name": "@regenicapi/dingtalk-connector",
   "version": "0.1.0",
   "private": true,
   "description": "DingTalk chat connector for Regenic. User-level history and replies through dws.",
@@ -26,7 +26,7 @@
   "regenic": {
     "plugin": true,
     "catalogOrder": 35,
-    "id": "@regenic/dingtalk-connector",
+    "id": "@regenicapi/dingtalk-connector",
     "displayName": "DingTalk",
     "engines": {
       "regenic": "1.0"
