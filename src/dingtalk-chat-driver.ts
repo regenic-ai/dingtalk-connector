@@ -212,11 +212,15 @@ export const dingtalkChatDriver: ChannelDriver = {
           title: "setup.installCli.title",
           command: "npm install -g dingtalk-workspace-cli",
           href: "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli",
+          when_service: "dws",
+          when_phase: "missing" as const,
         },
         {
           title: "setup.signIn.title",
           body: "setup.signIn.body",
           command: "dws auth login",
+          when_service: "dws",
+          when_phase: "signed_out" as const,
         },
         {
           title: "setup.choose.title",
