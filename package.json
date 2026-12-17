@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/dingtalk-connector",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "description": "DingTalk chat connector for Regenic. User-level history and replies through dws.",
   "license": "MIT",
@@ -28,6 +28,10 @@
     "catalogOrder": 35,
     "id": "@regenicapi/dingtalk-connector",
     "displayName": "DingTalk",
+    "releaseSummaries": {
+      "en": "Uses the connector contract provided by the kernel. The package no longer ships its own copy.",
+      "zh": "改用内核提供的连接器契约，安装包不再自带这份模块。"
+    },
     "engines": {
       "regenic": "1.0"
     },
