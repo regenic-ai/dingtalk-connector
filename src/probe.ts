@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import type { CopyRef } from "@regenic/connector-contract";
+import { missingRecentCommand, spawnDwsProcess } from "./dingtalk-cli";
+import type { ConnectorCatalogServiceState } from "@regenic/connector-contract";
 import { probeDwsAuth, type DwsRunOptions } from "./dingtalk-client";
 
 const PROBE_TTL_MS = 20_000;
-const cache = new Map<string, { at: number; installed: boolean; authenticated: boolean }>();
+const cache = new Map<string, { at: number; installed: boolean; authenticated: boolean; outdated: boolean }>();
 const spawnIds = new WeakMap<NonNullable<DwsRunOptions["spawn"]>, number>();
 let nextSpawnId = 1;
 
@@ -13,7 +14,7 @@ export async function probeDingTalkCatalog(input: {
   spawn?: DwsRunOptions["spawn"];
   now?: () => number;
 }): Promise<{
-  services: Record<string, { ready: boolean; hint: CopyRef }>;
+  services: Record<string, ConnectorCatalogServiceState>;
 }> {
   const now = input.now?.() ?? Date.now();
   for (const [key, entry] of cache) {
@@ -29,12 +30,23 @@ export async function probeDingTalkCatalog(input: {
       env: input.env,
       spawn: input.spawn,
     });
-    result = { at: now, ...probe };
+    // Help is local. Never read the user's conversations to check compatibility.
+    const outdated = probe.authenticated && await (input.spawn ?? spawnDwsProcess)({
+        command: [input.command?.trim() || input.env.REGENIC_DWS_CLI?.trim() || "dws",
+          "chat", "+recent-conversations", "--help"],
+        env: input.env,
+        timeout_ms: 3000,
+      }).then(missingRecentCommand, () => false);
+    result = { at: now, ...probe, outdated };
     cache.set(key, result);
   }
   return {
     services: {
-      dws: {
+      dws: result.outdated ? {
+        ready: false,
+        phase: "outdated",
+        hint: "probe.outdated",
+      } : {
         ready: result.installed && result.authenticated,
         hint: !result.installed
           ? "probe.notInstalled"

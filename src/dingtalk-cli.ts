@@ -35,6 +35,12 @@ const CLI_SLOTS = 4;
 let activeSlots = 0;
 const waiters: Array<() => void> = [];
 
+export function missingRecentCommand(result: DwsSpawnResult): boolean {
+  const output = result.stderr + "\n" + result.stdout;
+  return result.exit_code !== 0 && /[+]recent-conversations/i.test(output)
+    && /unknown command|unrecognized (?:command|subcommand)|no such command|invalid choice|unsupported command|未知命令/i.test(output);
+}
+
 export async function runDws(
   args: string[],
   options: DwsRunOptions = {},
@@ -52,6 +58,11 @@ export async function runDws(
       ...(options.cwd ? { cwd: options.cwd } : {}),
     });
     if (result.exit_code !== 0) {
+      if (args[1] === "+recent-conversations" && missingRecentCommand(result)) {
+        throw Object.assign(new DingTalkCliError("Update DWS to support chat +recent-conversations"), {
+          code: "helper_outdated",
+        });
+      }
       throw new DingTalkCliError(cliFailure(result));
     }
     return parseCliJson(result.stdout);
