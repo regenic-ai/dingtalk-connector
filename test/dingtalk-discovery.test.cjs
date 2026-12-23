@@ -584,6 +584,35 @@ it("distinguishes a missing recent-conversations command from missing credential
   await assert.rejects(runDws(["chat", "+recent-conversations"], { spawn }), { code: "helper_outdated" });
 });
 
+it("recognizes DWS 1.0.50 unknown-subcommand and parent help", async () => {
+  const failure = {
+    exit_code: 5,
+    stdout: JSON.stringify({
+      error: { message: 'unknown subcommand "+recent-conversations" for "dws chat"' },
+    }),
+    stderr: "",
+  };
+  const help = {
+    exit_code: 0,
+    stdout: "Usage:\n  dws chat [command]\nAvailable Commands:\n  message  会话消息管理\n",
+    stderr: "",
+  };
+  const supported = {
+    exit_code: 0,
+    stdout: "Usage:\n  dws chat +recent-conversations [flags]\n",
+    stderr: "",
+  };
+  const spawn = async ({ command }) => command.includes("--help") ? help : json({ authenticated: true });
+  const probe = await probeDingTalkCatalog({ env: {}, spawn });
+  assert.equal(probe.services.dws.phase, "outdated");
+  const { missingRecentCommand, runDws } = require("../dist/dingtalk-cli");
+  assert.equal(missingRecentCommand(failure), true);
+  assert.equal(missingRecentCommand(supported), false);
+  await assert.rejects(runDws(["chat", "+recent-conversations"], {
+    spawn: async () => failure,
+  }), { code: "helper_outdated" });
+});
+
 it("does not diagnose a transient help timeout as an unsupported command", async () => {
   const spawn = async ({ command }) => {
     if (command.includes("--help")) throw new Error("timeout");

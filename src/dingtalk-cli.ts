@@ -35,10 +35,16 @@ const CLI_SLOTS = 4;
 let activeSlots = 0;
 const waiters: Array<() => void> = [];
 
+const RECENT_COMMAND = /[+]recent-conversations/i;
+const UNKNOWN_COMMAND = /unknown (?:command|subcommand)|unrecognized (?:command|subcommand)|no such command|invalid choice|unsupported command|未知命令/i;
+
 export function missingRecentCommand(result: DwsSpawnResult): boolean {
   const output = result.stderr + "\n" + result.stdout;
-  return result.exit_code !== 0 && /[+]recent-conversations/i.test(output)
-    && /unknown command|unrecognized (?:command|subcommand)|no such command|invalid choice|unsupported command|未知命令/i.test(output);
+  if (result.exit_code !== 0) {
+    return RECENT_COMMAND.test(output) && UNKNOWN_COMMAND.test(output);
+  }
+  // DWS 1.0.50 prints parent `dws chat` help and exits 0 for an unknown leaf.
+  return !RECENT_COMMAND.test(output) && /Available Commands:/i.test(output);
 }
 
 export async function runDws(
