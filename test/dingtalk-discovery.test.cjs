@@ -479,12 +479,12 @@ describe("DingTalk probe cache", () => {
 
     assert.equal((await probe("signed-in", 100)).services.dws.ready, true);
     assert.equal((await probe("signed-in", 101)).services.dws.ready, true);
-    assert.equal(calls, 1);
-    assert.equal((await probe("signed-out", 101)).services.dws.ready, false);
     assert.equal(calls, 2);
+    assert.equal((await probe("signed-out", 101)).services.dws.ready, false);
+    assert.equal(calls, 3);
 
     assert.equal((await probe("signed-in", 20_100)).services.dws.ready, true);
-    assert.equal(calls, 3);
+    assert.equal(calls, 5);
   });
 
   it("does not reuse cached results across different command contexts", async () => {
@@ -502,7 +502,7 @@ describe("DingTalk probe cache", () => {
 
     assert.equal((await probeDingTalkCatalog(input("dws-ready"))).services.dws.ready, true);
     assert.equal((await probeDingTalkCatalog(input("dws-other"))).services.dws.ready, false);
-    assert.equal(calls, 2);
+    assert.equal(calls, 3);
   });
 });
 
@@ -572,3 +572,52 @@ async function mountedHost() {
     },
   };
 }
+
+it("distinguishes a missing recent-conversations command from missing credentials", async () => {
+  const spawn = async ({ command }) => command.includes("+recent-conversations")
+    ? { exit_code: 1, stderr: 'unknown command "+recent-conversations"', stdout: "" }
+    : json({ authenticated: true });
+  const probe = await probeDingTalkCatalog({ env: {}, spawn });
+  assert.equal(probe.services.dws.phase, "outdated");
+  assert.equal(probe.services.dws.ready, false);
+  const { runDws } = require("../dist/dingtalk-cli");
+  await assert.rejects(runDws(["chat", "+recent-conversations"], { spawn }), { code: "helper_outdated" });
+});
+
+it("recognizes DWS 1.0.50 unknown-subcommand and parent help", async () => {
+  const failure = {
+    exit_code: 5,
+    stdout: JSON.stringify({
+      error: { message: 'unknown subcommand "+recent-conversations" for "dws chat"' },
+    }),
+    stderr: "",
+  };
+  const help = {
+    exit_code: 0,
+    stdout: "Usage:\n  dws chat [command]\nAvailable Commands:\n  message  会话消息管理\n",
+    stderr: "",
+  };
+  const supported = {
+    exit_code: 0,
+    stdout: "Usage:\n  dws chat +recent-conversations [flags]\n",
+    stderr: "",
+  };
+  const spawn = async ({ command }) => command.includes("--help") ? help : json({ authenticated: true });
+  const probe = await probeDingTalkCatalog({ env: {}, spawn });
+  assert.equal(probe.services.dws.phase, "outdated");
+  const { missingRecentCommand, runDws } = require("../dist/dingtalk-cli");
+  assert.equal(missingRecentCommand(failure), true);
+  assert.equal(missingRecentCommand(supported), false);
+  await assert.rejects(runDws(["chat", "+recent-conversations"], {
+    spawn: async () => failure,
+  }), { code: "helper_outdated" });
+});
+
+it("does not diagnose a transient help timeout as an unsupported command", async () => {
+  const spawn = async ({ command }) => {
+    if (command.includes("--help")) throw new Error("timeout");
+    return json({ authenticated: true });
+  };
+  const probe = await probeDingTalkCatalog({ env: {}, spawn });
+  assert.equal(probe.services.dws.ready, true);
+});

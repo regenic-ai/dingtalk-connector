@@ -43,6 +43,7 @@ export const dingtalkLocaleTables = defineLocaleTables({
       "Not installed. Run: npm install -g dingtalk-workspace-cli. Docs: https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli",
     "probe.notSignedIn":
       "Installed, not signed in. Run: dws auth login. Tokens stay in the OS keychain.",
+    "probe.outdated": "Installed DWS lacks chat +recent-conversations. Update DWS and check again.",
     "probe.ready": "Signed in as a DingTalk user.",
   },
   zh: {
@@ -84,6 +85,7 @@ export const dingtalkLocaleTables = defineLocaleTables({
     "probe.notInstalled":
       "未安装。运行：npm install -g dingtalk-workspace-cli。文档：https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli",
     "probe.notSignedIn": "已安装，未登录。运行：dws auth login。Token 留在系统钥匙串。",
+    "probe.outdated": "当前 DWS 不支持所需的 chat +recent-conversations 命令，请更新 DWS 后重试。",
     "probe.ready": "已用钉钉用户身份登录。",
   },
 });
