@@ -22,6 +22,8 @@ dws auth login
 
 Token 留在系统钥匙串。
 
+设置和会话发现会检查本机 `dws` 是否支持 `chat +recent-conversations`。命令不存在时，连接器提示更新 DWS，不会继续发现会话。
+
 ## 在 Regenic 里加载
 
 ```bash

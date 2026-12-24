@@ -1,8 +1,14 @@
 # Changelog
 
+## [0.1.4] - 2026-12-24
+
+设置和会话发现会先检查本机 DWS 是否支持 `chat +recent-conversations`。命令缺失时提示更新 DWS，不再把过期助手当成已经就绪。
+
+仓库改用 MIT + NO CLAUDE 许可证。安装包带上这份许可证文本。
+
 ## [0.1.3] - 2026-12-17
 
-`@regenic/connector-contract` 和 `@regenic/plugin-host` 改由内核提供。安装包不再自带这两份模块。
+改用 Regenic 内核自带的 `@regenic/connector-contract` 和 `@regenic/plugin-host`，不再把这两份打进安装包。
 
 ## [0.1.2] - 2026-12-15
 
