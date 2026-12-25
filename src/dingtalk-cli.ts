@@ -44,7 +44,8 @@ export function missingRecentCommand(result: DwsSpawnResult): boolean {
     return RECENT_COMMAND.test(output) && UNKNOWN_COMMAND.test(output);
   }
   // DWS 1.0.50 prints parent `dws chat` help and exits 0 for an unknown leaf.
-  return !RECENT_COMMAND.test(output) && /Available Commands:/i.test(output);
+  return !RECENT_COMMAND.test(output) && /^Available Commands:/im.test(output)
+    && /^\s*dws chat \[command\]/im.test(output);
 }
 
 export async function runDws(
@@ -63,12 +64,12 @@ export async function runDws(
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.cwd ? { cwd: options.cwd } : {}),
     });
+    if (args[0] === "chat" && args[1] === "+recent-conversations" && missingRecentCommand(result)) {
+      throw Object.assign(new DingTalkCliError("Update DWS to support chat +recent-conversations"), {
+        code: "helper_outdated",
+      });
+    }
     if (result.exit_code !== 0) {
-      if (args[1] === "+recent-conversations" && missingRecentCommand(result)) {
-        throw Object.assign(new DingTalkCliError("Update DWS to support chat +recent-conversations"), {
-          code: "helper_outdated",
-        });
-      }
       throw new DingTalkCliError(cliFailure(result));
     }
     return parseCliJson(result.stdout);

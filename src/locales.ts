@@ -23,6 +23,7 @@ export const dingtalkLocaleTables = defineLocaleTables({
     "prereq.dws": "dws",
     "prereq.dws.hint":
       "Not installed. Run: npm install -g dingtalk-workspace-cli. Docs: https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli",
+    "setup.updateCli.title": "Update DWS",
     "setup.installCli.title": "Install dws",
     "setup.signIn.title": "Sign in",
     "setup.signIn.body": "Tokens stay in the OS keychain. The org admin must enable CLI access.",
@@ -68,6 +69,7 @@ export const dingtalkLocaleTables = defineLocaleTables({
     "prereq.dws": "dws",
     "prereq.dws.hint":
       "未安装。运行：npm install -g dingtalk-workspace-cli。文档：https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli",
+    "setup.updateCli.title": "更新 DWS",
     "setup.installCli.title": "安装 dws",
     "setup.signIn.title": "登录",
     "setup.signIn.body": "Token 留在系统钥匙串。组织管理员需要打开 CLI 访问。",

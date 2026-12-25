@@ -216,6 +216,13 @@ export const dingtalkChatDriver: ChannelDriver = {
           when_phase: "missing" as const,
         },
         {
+          title: "setup.updateCli.title",
+          body: "probe.outdated",
+          href: "https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli",
+          when_service: "dws",
+          when_phase: "outdated" as const,
+        },
+        {
           title: "setup.signIn.title",
           body: "setup.signIn.body",
           command: "dws auth login",
