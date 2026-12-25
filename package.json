@@ -1,6 +1,6 @@
 {
   "name": "@regenicapi/dingtalk-connector",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "DingTalk chat connector for Regenic. User-level history and replies through dws.",
   "license": "SEE LICENSE IN LICENSE",
@@ -21,7 +21,10 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "regenic": {
     "plugin": true,
@@ -29,8 +32,8 @@
     "id": "@regenicapi/dingtalk-connector",
     "displayName": "DingTalk",
     "releaseSummaries": {
-      "en": "Setup now asks you to update DWS when chat +recent-conversations is missing.",
-      "zh": "当前 DWS 缺少会话发现命令时，设置会提示先更新。"
+      "en": "Detects missing DWS conversation discovery even when parent help exits successfully, and offers an update step.",
+      "zh": "即使父级帮助以成功退出，也能识别缺少会话发现命令，并给出更新 DWS 的步骤。"
     },
     "engines": {
       "regenic": "1.0"

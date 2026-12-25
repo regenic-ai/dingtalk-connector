@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.5] - 2026-12-25
+
+DWS 对未知子命令打印父级帮助并退出 0 时，仍然识别为缺少 `chat +recent-conversations`。设置页在助手过期时给出更新 DWS 的步骤。
+
 ## [0.1.4] - 2026-12-24
 
 设置和会话发现会先检查本机 DWS 是否支持 `chat +recent-conversations`。命令缺失时提示更新 DWS，不再把过期助手当成已经就绪。
