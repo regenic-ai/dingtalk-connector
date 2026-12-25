@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 
 export class DingTalkCliError extends Error {
   constructor(message: string) {
@@ -78,6 +80,46 @@ export async function runDws(
   }
 }
 
+/** Resolve npm's Windows shim to its executable without invoking a shell. */
+export function windowsDwsCommand(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  exists: (path: string) => boolean = existsSync,
+): { executable: string; nodeScript?: string } {
+  const pathValue = Object.entries(env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
+  const hasDirectory = /[\\/]/.test(command) || /^[a-z]:/i.test(command);
+  const extension = win32.extname(command).toLowerCase();
+  const candidates = hasDirectory
+    ? extension ? [command] : [command, command + ".exe", command + ".cmd"]
+    : pathValue.split(";").filter(Boolean).flatMap((dir) => {
+        const base = win32.join(dir.replace(/^"|"$/g, ""), command);
+        return extension ? [base] : [base + ".exe", base + ".cmd"];
+      });
+  for (const candidate of candidates) {
+    if (!exists(candidate)) continue;
+    const ext = win32.extname(candidate).toLowerCase();
+    if (ext === ".js" || ext === ".cjs") return { executable: process.execPath, nodeScript: candidate };
+    if (ext !== ".cmd" && ext !== ".bat") return { executable: candidate };
+    // npm puts its shim beside node_modules; avoid executing arbitrary batch files.
+    if (win32.basename(candidate).toLowerCase() !== "dws.cmd") {
+      throw new DingTalkCliError("Cannot start DWS batch file. Set REGENIC_DWS_CLI to dws.exe or bin/dws.js.");
+    }
+    const dir = win32.dirname(candidate);
+    const roots = win32.basename(dir).toLowerCase() === ".bin"
+      ? [win32.join(dir, "..", "dingtalk-workspace-cli")]
+      : [win32.join(dir, "node_modules", "dingtalk-workspace-cli")];
+    for (const root of roots) {
+      const binary = win32.join(root, "vendor", "dws.exe");
+      const script = win32.join(root, "bin", "dws.js");
+      if (exists(binary)) return { executable: binary };
+      if (exists(script)) return { executable: process.execPath, nodeScript: script };
+    }
+    throw new DingTalkCliError("DWS is installed, but its executable is missing. Reinstall dingtalk-workspace-cli and try again.");
+  }
+  // Preserve ENOENT for the existing installation probe.
+  return { executable: command };
+}
+
 export function spawnDwsProcess(input: {
   command: string[];
   env?: NodeJS.ProcessEnv;
@@ -86,8 +128,11 @@ export function spawnDwsProcess(input: {
   cwd?: string;
 }): Promise<DwsSpawnResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(input.command[0] ?? "dws", input.command.slice(1), {
-      env: input.env ?? process.env,
+    const env = input.env ?? process.env;
+    const requested = input.command[0] ?? "dws";
+    const launch = process.platform === "win32" ? windowsDwsCommand(requested, env) : { executable: requested };
+    const child = spawn(launch.executable, [...(launch.nodeScript ? [launch.nodeScript] : []), ...input.command.slice(1)], {
+      env: launch.nodeScript ? { ...env, ELECTRON_RUN_AS_NODE: "1" } : env,
       ...(input.cwd ? { cwd: input.cwd } : {}),
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -114,7 +159,13 @@ export function spawnDwsProcess(input: {
     });
     child.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      finish(() => reject(error));
+      if (process.platform === "win32" && error.code === "ENOENT") {
+        const hint = new Error("DWS could not be started on Windows. Install dingtalk-workspace-cli or set REGENIC_DWS_CLI to dws.exe or bin/dws.js.");
+        Object.assign(hint, { code: error.code });
+        finish(() => reject(hint));
+      } else {
+        finish(() => reject(error));
+      }
     });
     child.on("close", (code) => {
       clearTimeout(timer);
