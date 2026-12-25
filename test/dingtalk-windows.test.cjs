@@ -11,6 +11,7 @@ test("resolves a Windows npm shim to the vendor executable without shell parsing
   const vendor = win32.join(dir, "node_modules", "dingtalk-workspace-cli", "vendor", "dws.exe");
   const files = new Set([shim, vendor]);
   assert.deepEqual(windowsDwsCommand("dws", { Path: dir }, (p) => files.has(p)), { executable: vendor });
+  assert.deepEqual(windowsDwsCommand("dws", { Path: "C:\\old", PATH: dir }, (p) => files.has(p)), { executable: vendor });
   assert.deepEqual(windowsDwsCommand(shim, {}, (p) => files.has(p)), { executable: vendor });
   const localShim = "C:\\work\\node_modules\\.bin\\dws.cmd";
   const localExe = "C:\\work\\node_modules\\dingtalk-workspace-cli\\vendor\\dws.exe";

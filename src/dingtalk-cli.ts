@@ -86,7 +86,7 @@ export function windowsDwsCommand(
   env: NodeJS.ProcessEnv,
   exists: (path: string) => boolean = existsSync,
 ): { executable: string; nodeScript?: string } {
-  const pathValue = Object.entries(env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
+  const pathValue = Object.entries(env).reverse().find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
   const hasDirectory = /[\\/]/.test(command) || /^[a-z]:/i.test(command);
   const extension = win32.extname(command).toLowerCase();
   const candidates = hasDirectory
