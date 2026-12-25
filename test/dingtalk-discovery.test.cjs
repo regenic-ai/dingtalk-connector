@@ -608,6 +608,10 @@ it("recognizes DWS 1.0.50 unknown-subcommand and parent help", async () => {
   const { missingRecentCommand, runDws } = require("../dist/dingtalk-cli");
   assert.equal(missingRecentCommand(failure), true);
   assert.equal(missingRecentCommand(supported), false);
+  assert.equal(missingRecentCommand(json({ title: "Available Commands:" })), false);
+  await assert.rejects(runDws(["chat", "+recent-conversations"], {
+    spawn: async () => help,
+  }), { code: "helper_outdated" });
   await assert.rejects(runDws(["chat", "+recent-conversations"], {
     spawn: async () => failure,
   }), { code: "helper_outdated" });
@@ -620,4 +624,16 @@ it("does not diagnose a transient help timeout as an unsupported command", async
   };
   const probe = await probeDingTalkCatalog({ env: {}, spawn });
   assert.equal(probe.services.dws.ready, true);
+});
+
+it("offers manual upgrade guidance only for a missing DWS capability", async () => {
+  const steps = dingtalkChatDriver.installCatalog().setup_steps;
+  const update = steps.find((step) => step.when_phase === "outdated");
+  assert.equal(update.when_service, "dws");
+  assert.equal(update.body, "probe.outdated");
+  assert.equal(update.command, undefined);
+  for (const [authenticated, phase] of [[true, "ready"], [false, "signed_out"]]) {
+    const probe = await probeDingTalkCatalog({ env: {}, spawn: async () => json({ authenticated }) });
+    assert.equal(probe.services.dws.phase, phase);
+  }
 });

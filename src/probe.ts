@@ -48,6 +48,7 @@ export async function probeDingTalkCatalog(input: {
         hint: "probe.outdated",
       } : {
         ready: result.installed && result.authenticated,
+        phase: !result.installed ? "missing" : result.authenticated ? "ready" : "signed_out",
         hint: !result.installed
           ? "probe.notInstalled"
           : !result.authenticated
