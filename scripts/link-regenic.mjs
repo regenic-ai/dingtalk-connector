@@ -32,7 +32,7 @@ for (const name of packages) {
   const target = join(root, "packages", name);
   const link = join(dest, name);
   removePath(link);
-  symlinkSync(target, link, "dir");
+  symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 }
 console.log(`Linked @regenic packages from ${root}`);
 

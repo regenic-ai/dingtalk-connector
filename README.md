@@ -33,7 +33,7 @@ pnpm build
 export REGENIC_CHANNEL_PLUGIN="$PWD"
 ```
 
-安装卡片里选最近活跃、全部群和单聊，或自选会话。`dws` 可执行文件不在 `PATH` 上时，设置 `REGENIC_DWS_CLI`。
+安装卡片里选最近活跃、全部群和单聊，或自选会话。`dws` 可执行文件不在 `PATH` 上时，设置 `REGENIC_DWS_CLI`。Windows 支持 npm 安装的 `dws.cmd`，也可以指定 `dws.exe` 或 `bin/dws.js` 的完整路径。
 
 - 选择“全部”会通过完整会话列表发现会话；“最近活跃”仍只使用最近会话。完整列表若只有 `openConversationId`、`conversationName`，不能据此判定群聊或单聊。
 - 自选会话会结合最近会话元数据判定类型。完整列表只有 ID 和名称，或类型是 `UNKNOWN_TYPE` 时，不能据此当成群。这时只对这条已选会话调用 `+conversation-info --group`：`singleChat` 为 false 才按群用 `--group` 读取和回复。
