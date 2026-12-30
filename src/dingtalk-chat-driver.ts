@@ -63,10 +63,14 @@ export { DINGTALK_STREAM_PACE, dingtalkStreamKey } from "./dingtalk-streams";
 
 const CONNECTOR_TYPE = "dingtalk-chat";
 
-export const dingtalkChatDriver: ChannelDriver & { observeConnection: typeof observeDingTalkAccount } = {
+export const dingtalkChatDriver: ChannelDriver & {
+  accountBinding(row: NewConnectorInstallation): string | null;
+  observeConnection: typeof observeDingTalkAccount;
+} = {
   observeConnection: observeDingTalkAccount,
   connector_type: CONNECTOR_TYPE,
   source: DINGTALK_SOURCE,
+  accountBinding: row => binding(row).ref ?? null,
   connector_protocol: CONNECTOR_PROTOCOL,
 
   onStoreClear() {

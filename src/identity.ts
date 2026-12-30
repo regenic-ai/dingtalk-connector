@@ -17,7 +17,7 @@ export function bindingRef(profile: string, principal: string): string {
 }
 
 // A legacy connection must never claim a scoped thread, even in all-conversations mode.
-export function binding(row: ConnectorInstallation) {
+export function binding(row: Pick<ConnectorInstallation, "id" | "config" | "credentials_ref">) {
   const profile = profileName(row.config?.profile);
   const ref = row.credentials_ref;
   if (!profile) {

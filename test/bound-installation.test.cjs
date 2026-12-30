@@ -38,6 +38,8 @@ test("verified bindings survive reload, namespace history and never change sende
     const draft = await driver.install({ ...input, id: "i" + index, config: { ...input.config, profile } });
     return JSON.parse(JSON.stringify(draft));
   }));
+  assert.equal(driver.accountBinding(legacy), null);
+  assert.equal(driver.accountBinding(rows[0]), rows[0].credentials_ref);
   assert.notEqual(rows[0].credentials_ref, rows[1].credentials_ref);
   const results = await Promise.all(rows.map(async row => {
     const picker = await driver.listCatalogFieldOptionsPage({
