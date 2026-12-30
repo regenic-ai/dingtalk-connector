@@ -1,3 +1,4 @@
+import { observeDingTalkAccount } from "./account-observation";
 import {
   CONNECTOR_PROTOCOL,
   ChannelDriverError,
@@ -59,7 +60,8 @@ export { DINGTALK_STREAM_PACE, dingtalkStreamKey } from "./dingtalk-streams";
 
 const CONNECTOR_TYPE = "dingtalk-chat";
 
-export const dingtalkChatDriver: ChannelDriver = {
+export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof observeDingTalkAccount } = {
+  observeAccountQuota: observeDingTalkAccount,
   connector_type: CONNECTOR_TYPE,
   source: DINGTALK_SOURCE,
   connector_protocol: CONNECTOR_PROTOCOL,
@@ -148,6 +150,8 @@ export const dingtalkChatDriver: ChannelDriver = {
 
   installCatalog() {
     return {
+      account_support: "single" as const,
+      identity_scope: "shared_cli" as const,
       title: "catalog.title",
       channel_label: "catalog.channelLabel",
       description: "catalog.description",
