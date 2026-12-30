@@ -17,3 +17,10 @@ test('does not probe disabled or differently bound identities',async()=>{
  const catalog=dingtalkChatDriver.installCatalog();
  assert.equal(catalog.account_support,'single'); assert.equal(catalog.identity_scope,'shared_cli');
 });
+
+test('the registered driver exposes the DWS probe without exposing identity data',async()=>{
+ const probes=require('../dist/probe'); const original=probes.probeDingTalkCatalog;
+ probes.probeDingTalkCatalog=async()=>({services:{dws:{ready:true}}});
+ try { assert.deepEqual(await dingtalkChatDriver.observeAccountQuota(row),{authorization:'authenticated',quotas:[]}); }
+ finally { probes.probeDingTalkCatalog=original; }
+});
