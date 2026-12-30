@@ -40,3 +40,9 @@ export REGENIC_CHANNEL_PLUGIN="$PWD"
 - 已观察到的最近会话字段 `conversationId`、`latestMessageTime`、`name`、`nameKnown`、`type` 可通过 `type: "direct"` 判定单聊，但没有接收方 ID。`singleChat: true` 同样不补接收方 ID。这种单聊用 `--group <会话ID>` 读取和回复，不把消息发送人当成对方，也不猜测 userId。已经拿到对方 userId 时，读取和回复仍用 `--user`。
 - 会话详情也确认不了类型时，会明确报不支持，不读取历史、不发送，也不会猜 ID。
 - 会话发现或认证状态检查失败会明确报错，不会伪装成空会话列表或“未登录”。
+
+## 连接身份
+
+安装实例仍共用本机 DWS 登录，声明 `identity.mode = shared`。联系人路由和自身身份缓存按组织、安装实例和配置版本隔离，停止时释放。目录发现不复用安装客户端。
+
+底层命令支持显式传入精确的 `corpId:userId` profile。安装界面尚未开放切换。需要先完成租户和主体校验、旧会话归属与持久化范围隔离，并验证媒体、发送及重试全过程。请勿通过切换默认登录来模拟多账号路由。

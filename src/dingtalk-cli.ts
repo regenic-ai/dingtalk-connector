@@ -24,6 +24,8 @@ export type DwsSpawn = (input: {
 }) => Promise<DwsSpawnResult>;
 
 export interface DwsRunOptions {
+  /** Exact corpId:userId. Never change the global DWS default. */
+  profile?: string;
   command?: string;
   env?: NodeJS.ProcessEnv;
   spawn?: DwsSpawn;
@@ -55,12 +57,16 @@ export async function runDws(
   options: DwsRunOptions = {},
 ): Promise<unknown> {
   throwIfAborted(options.signal);
+  const profile = options.profile;
+  if (profile !== undefined && !/^[A-Za-z0-9_][A-Za-z0-9_.-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(profile)) {
+    throw new DingTalkCliError("An exact DWS profile is required");
+  }
   await acquireSlot();
   try {
     throwIfAborted(options.signal);
     const executable = options.command?.trim() || options.env?.REGENIC_DWS_CLI?.trim() || "dws";
     const result = await (options.spawn ?? spawnDwsProcess)({
-      command: [executable, ...args, "--format", "json"],
+      command: [executable, ...args, "--format", "json", ...(profile ? ["--profile", profile] : [])],
       env: options.env,
       timeout_ms: options.timeout_ms ?? 30_000,
       ...(options.signal ? { signal: options.signal } : {}),

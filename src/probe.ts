@@ -11,6 +11,7 @@ let nextSpawnId = 1;
 export async function probeDingTalkCatalog(input: {
   env: NodeJS.ProcessEnv;
   command?: string;
+  profile?: string;
   spawn?: DwsRunOptions["spawn"];
   now?: () => number;
 }): Promise<{
@@ -29,6 +30,7 @@ export async function probeDingTalkCatalog(input: {
       command: input.command ?? input.env.REGENIC_DWS_CLI,
       env: input.env,
       spawn: input.spawn,
+      profile: input.profile,
     });
     // Help is local. Never read the user's conversations to check compatibility.
     const outdated = probe.authenticated && await (input.spawn ?? spawnDwsProcess)({
@@ -66,6 +68,7 @@ export function resetDingTalkProbeForTests(): void {
 function probeCacheKey(input: {
   env: NodeJS.ProcessEnv;
   command?: string;
+  profile?: string;
   spawn?: DwsRunOptions["spawn"];
 }): string {
   const env = Object.entries(input.env).sort(([left], [right]) =>
@@ -78,5 +81,5 @@ function probeCacheKey(input: {
     spawnIds.set(input.spawn, spawnId);
   }
   const command = input.command?.trim() || input.env.REGENIC_DWS_CLI?.trim() || "dws";
-  return `${command}\u0000${envHash}\u0000${spawnId}`;
+  return JSON.stringify([command, envHash, spawnId, input.profile]);
 }

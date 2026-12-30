@@ -15,6 +15,7 @@ import {
 } from "@regenic/connector-contract";
 import {
   dwsClientFor,
+  releaseDwsClient,
   resetDwsClientsForTests,
   type DingTalkImClient,
 } from "./dingtalk-client";
@@ -60,8 +61,8 @@ export { DINGTALK_STREAM_PACE, dingtalkStreamKey } from "./dingtalk-streams";
 
 const CONNECTOR_TYPE = "dingtalk-chat";
 
-export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof observeDingTalkAccount } = {
-  observeAccountQuota: observeDingTalkAccount,
+export const dingtalkChatDriver: ChannelDriver & { observeConnection: typeof observeDingTalkAccount } = {
+  observeConnection: observeDingTalkAccount,
   connector_type: CONNECTOR_TYPE,
   source: DINGTALK_SOURCE,
   connector_protocol: CONNECTOR_PROTOCOL,
@@ -129,6 +130,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
   },
 
   async stopInstallation(installation, host) {
+    releaseDwsClient(installation);
     host.livePush?.stop(installation.id);
   },
 
@@ -137,7 +139,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
     if (conversations.length === 0) {
       return;
     }
-    await mountConversations(host, installation, conversations, clientFor(env));
+    await mountConversations(host, installation, conversations, clientFor(env, installation));
   },
 
   locales() {
@@ -150,8 +152,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
 
   installCatalog() {
     return {
-      account_support: "single" as const,
-      identity_scope: "shared_cli" as const,
+      identity: { mode: "shared" as const },
       title: "catalog.title",
       channel_label: "catalog.channelLabel",
       description: "catalog.description",
@@ -272,7 +273,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
   },
 
   async resolveStreams(installation, host, env, options?: ResolveStreamsOptions) {
-    const client = await clientFor(env);
+    const client = await clientFor(env, installation);
     const mounted = conversationsFromStreams(
       host.get("connectors").listStreams(installation.id),
     );
@@ -296,7 +297,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
 
   async bindSyncSource(installation, host, env) {
     const selection = dingtalkSelection(installation.config);
-    const client = await clientFor(env);
+    const client = await clientFor(env, installation);
     if (selection === "pick") {
       const conversations = await resolveDingTalkConversationTargets(
         installation.config,
@@ -318,7 +319,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
         "DingTalk installation does not include this conversation",
       );
     }
-    const client = await clientFor(env);
+    const client = await clientFor(env, installation);
     const mounted = conversationsFromStreams(
       host.get("connectors").listStreams(installation.id),
     ).find((conversation) => conversation.conversation_id === thread.target);
@@ -398,7 +399,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
     if (missing.length === 0) {
       return labels;
     }
-    const client = dwsClientFor({ env });
+    const client = clientFor(env, installation);
     if (!client) {
       return labels;
     }
@@ -418,7 +419,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
     }
     let unread: Awaited<ReturnType<DingTalkImClient["listUnread"]>> = [];
     try {
-      unread = await clientFor(env).listUnread();
+      unread = await clientFor(env, installation).listUnread();
     } catch {
       return attention;
     }
@@ -446,7 +447,7 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
     }
     try {
       const messageId = dingtalkChannelMessageId(thread.target, ack.last_read_external_id);
-      await clientFor(env).markRead({
+      await clientFor(env, installation).markRead({
         conversation_id: thread.target,
         ...(messageId ? { message_id: messageId } : {}),
       });
@@ -473,11 +474,11 @@ export const dingtalkChatDriver: ChannelDriver & { observeAccountQuota: typeof o
   },
 };
 
-function clientFor(env: NodeJS.ProcessEnv): DingTalkImClient {
+function clientFor(env: NodeJS.ProcessEnv, installation: ConnectorInstallation): DingTalkImClient {
   return dwsClientFor({
     command: env.REGENIC_DWS_CLI,
     env,
-  });
+  }, installation);
 }
 
 async function mountConversations(
