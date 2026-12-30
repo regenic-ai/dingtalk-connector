@@ -36,6 +36,7 @@ import {
 
 export interface DingTalkChatPollConnectorOptions {
   connector_id: string;
+  prefix?: string;
   org_id: string;
   conversation_id: string;
   conversation_name?: string;
@@ -128,6 +129,10 @@ export class DingTalkChatPollConnector {
     }
   }
 
+  private get scopeId(): string {
+    return (this.options.prefix ?? "") + this.options.conversation_id;
+  }
+
   async poll(
     cursor: ConnectorCursor | null,
     options?: ConnectorPollOptions,
@@ -149,7 +154,7 @@ export class DingTalkChatPollConnector {
       return this.pollLegacyRewrite(cursor?.value, state, ctx);
     }
     const anchor = options?.older === true
-      ? anchorEdge(this.options.conversation_id, options)
+      ? anchorEdge(this.scopeId, options)
       : undefined;
     if (anchor) {
       return this.pollAnchored(cursor?.value, state, anchor, ctx);
@@ -375,7 +380,7 @@ export class DingTalkChatPollConnector {
       connector_id: this.options.connector_id,
       org_id: this.options.org_id,
       delivery_id: deliveryId(
-        this.options.conversation_id,
+        this.scopeId,
         revised.length > 0 ? `${lane}:media:${revised.join(",")}` : lane,
         previous,
         nextCursor,
@@ -503,14 +508,14 @@ export class DingTalkChatPollConnector {
         channel: DINGTALK_SOURCE,
         kind: assistant ? "assistant" : "user",
         direction: self ? "outbound" : "inbound",
-        external_id: externalId ?? dingtalkRecordExternalId(this.options.conversation_id, message.msg_id),
+        external_id: (this.options.prefix ?? "") + (externalId ?? dingtalkRecordExternalId(this.options.conversation_id, message.msg_id)),
         occurred_at: new Date(message.create_at).toISOString(),
-        actor_id: message.sender_id,
+        actor_id: (this.options.prefix ?? "") + message.sender_id,
         ...(message.sender_label ? { actor_label: message.sender_label } : {}),
-        scope_id: this.options.conversation_id,
+        scope_id: this.scopeId,
         scope_name: message.conversation_title ?? this.conversationName,
         ...(conversationKind ? { conversation_kind: conversationKind } : {}),
-        ...(message.thread_id ? { thread_id: message.thread_id } : {}),
+        ...(message.thread_id ? { thread_id: (this.options.prefix ?? "") + message.thread_id } : {}),
         ...(message.text ? { text: message.text } : {}),
         ...(attachments.length > 0 ? { content: attachments } : {}),
       }),

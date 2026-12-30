@@ -1,3 +1,4 @@
+import { bindingRef } from "./identity";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { win32 } from "node:path";
@@ -26,6 +27,7 @@ export type DwsSpawn = (input: {
 export interface DwsRunOptions {
   /** Exact corpId:userId. Never change the global DWS default. */
   profile?: string;
+  expectedRef?: string;
   command?: string;
   env?: NodeJS.ProcessEnv;
   spawn?: DwsSpawn;
@@ -52,6 +54,20 @@ export function missingRecentCommand(result: DwsSpawnResult): boolean {
     && /^\s*dws chat \[command\]/im.test(output);
 }
 
+export async function verifyDwsProfile(options: DwsRunOptions): Promise<string> {
+  const profile = options.profile;
+  if (!profile) throw new DingTalkCliError("Expected a named DWS profile");
+  const result = await runDws(["auth", "status", "--readonly"], { ...options, expectedRef: undefined }) as {
+    authenticated?: boolean; corp_id?: string; user_id?: string;
+  };
+  if (result?.authenticated !== true || !result.corp_id || !result.user_id ||
+      profile !== result.corp_id + ":" + result.user_id ||
+      (options.expectedRef && bindingRef(profile, profile) !== options.expectedRef)) {
+    throw new DingTalkCliError("Cannot verify bound DWS profile");
+  }
+  return profile;
+}
+
 export async function runDws(
   args: string[],
   options: DwsRunOptions = {},
@@ -61,6 +77,7 @@ export async function runDws(
   if (profile !== undefined && !/^[A-Za-z0-9_][A-Za-z0-9_.-]*:[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(profile)) {
     throw new DingTalkCliError("An exact DWS profile is required");
   }
+  if (options.expectedRef) await verifyDwsProfile(options);
   await acquireSlot();
   try {
     throwIfAborted(options.signal);

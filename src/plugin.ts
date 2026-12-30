@@ -6,6 +6,7 @@ import { createDingTalkStreams, dingtalkStreamKey } from "./dingtalk-streams";
 
 export interface DingTalkChatPluginConfig {
   installation_id: string;
+  prefix?: string;
   org_id: string;
   conversation_id?: string;
   conversation_name?: string;
@@ -31,10 +32,11 @@ export const dingtalkChatPlugin = definePlugin<DingTalkChatPluginConfig>({
       config.client,
       config.page_size,
       config.now,
+      config.prefix,
     );
     ctx.effect(() => {
       const disposers = streams.flatMap((stream) => {
-        const conversationId = stream.thread_id?.slice("dingtalk:".length) ?? "";
+        const conversationId = stream.stream_key.slice("chat:".length);
         const conversation = conversations.find(
           (item) => item.conversation_id === conversationId,
         );

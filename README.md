@@ -43,6 +43,8 @@ export REGENIC_CHANNEL_PLUGIN="$PWD"
 
 ## 连接身份
 
-安装实例仍共用本机 DWS 登录，声明 `identity.mode = shared`。联系人路由和自身身份缓存按组织、安装实例和配置版本隔离，停止时释放。目录发现不复用安装客户端。
+从 `dws profile list` 选择精确的 `corpId:userId`，在新增连接时填写。需要支持 `--profile` 和 `auth status --readonly --format json` 的 DWS。连接器逐次核对企业及用户 ID，拒绝别名或单独的企业 ID。参见 [DWS 官方说明](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli)。
 
-底层命令支持显式传入精确的 `corpId:userId` profile。安装界面尚未开放切换。需要先完成租户和主体校验、旧会话归属与持久化范围隔离，并验证媒体、发送及重试全过程。请勿通过切换默认登录来模拟多账号路由。
+留空沿用共享登录。旧记录和游标保持不变，不自动归入新账号。独立连接按安装实例区分会话、消息和访问范围，目录、同步、发送和媒体操作固定使用指定配置。更换身份请新增连接。撤权或绑定不匹配时请恢复原登录，避免在运行中重命名或替换配置。
+
+本地测试使用模拟 CLI。部署时配合 [Regenic 核心更新](https://github.com/regenic-ai/regenic/pull/574)，并用测试账号验证登录、历史同步、发送和附件。

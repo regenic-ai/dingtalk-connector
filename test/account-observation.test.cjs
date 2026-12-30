@@ -15,7 +15,7 @@ test('does not probe disabled or differently bound identities',async()=>{
  assert.equal((await observeDingTalkAccount({...row,credentials_ref:'keychain:other'},probe)).authorization,'unknown');
  assert.equal(calls,0);
  const catalog=dingtalkChatDriver.installCatalog();
- assert.deepEqual(catalog.identity, { mode: 'shared' });
+ assert.deepEqual(catalog.identity, { mode: 'isolated' });
 });
 
 test('the registered driver exposes the DWS probe without exposing identity data',async()=>{

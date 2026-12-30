@@ -452,7 +452,7 @@ export function dwsClientFor(options: DwsRunOptions = {}, owner?: ClientOwner): 
   // Catalog discovery has no owner and must never seed installation routing.
   if (!owner || merged.spawn) return new DwsCliClient(merged);
   const id = ownerKey(owner);
-  const key = JSON.stringify([owner.updated_at, merged.command, merged.env.REGENIC_DWS_CLI, merged.profile]);
+  const key = JSON.stringify([owner.updated_at, merged.command, merged.env.REGENIC_DWS_CLI, merged.profile, merged.expectedRef]);
   const existing = clients.get(id);
   if (existing?.key === key) return existing.client;
   const client = new DwsCliClient(merged);
