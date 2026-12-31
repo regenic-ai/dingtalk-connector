@@ -1,3 +1,6 @@
+import { verifyDwsProfile } from "./dingtalk-cli";
+import { binding, bindingRef, nativeTarget, ownMembers, profileName, scopedDirectory } from "./identity";
+import { observeDingTalkAccount } from "./account-observation";
 import {
   CONNECTOR_PROTOCOL,
   ChannelDriverError,
@@ -14,6 +17,7 @@ import {
 } from "@regenic/connector-contract";
 import {
   dwsClientFor,
+  releaseDwsClient,
   resetDwsClientsForTests,
   type DingTalkImClient,
 } from "./dingtalk-client";
@@ -59,17 +63,23 @@ export { DINGTALK_STREAM_PACE, dingtalkStreamKey } from "./dingtalk-streams";
 
 const CONNECTOR_TYPE = "dingtalk-chat";
 
-export const dingtalkChatDriver: ChannelDriver = {
+export const dingtalkChatDriver: ChannelDriver & {
+  accountBinding(row: NewConnectorInstallation): string | null;
+  observeConnection: typeof observeDingTalkAccount;
+} = {
+  observeConnection: observeDingTalkAccount,
   connector_type: CONNECTOR_TYPE,
   source: DINGTALK_SOURCE,
+  accountBinding: row => binding(row).ref ?? null,
   connector_protocol: CONNECTOR_PROTOCOL,
 
   onStoreClear() {
     resetDwsClientsForTests();
   },
 
-  install(input): NewConnectorInstallation {
-    return {
+  install(input): NewConnectorInstallation | Promise<NewConnectorInstallation> {
+    const profile = profileName(input.config.profile);
+    const draft: NewConnectorInstallation = {
       id: input.id,
       org_id: input.org_id,
       connector_type: CONNECTOR_TYPE,
@@ -78,23 +88,29 @@ export const dingtalkChatDriver: ChannelDriver = {
       credentials_ref: keychainCredentialsRef(CONNECTOR_TYPE),
       created_at: input.now,
     };
+    if (!profile) return draft;
+    return verifyDwsProfile({ profile, env: process.env }).then(principal => ({
+      ...draft, config: { ...draft.config, profile }, credentials_ref: bindingRef(profile, principal),
+    }));
   },
 
   matchesThread(installation, thread) {
     if (thread.source !== DINGTALK_SOURCE || installation.status !== "enabled") {
       return false;
     }
+    const target = nativeTarget(installation, thread.target);
+    if (!target) return false;
     if (dingtalkSelection(installation.config) !== "pick") {
       return true;
     }
-    return dingtalkPickedConversationIds(installation.config).includes(thread.target);
+    return dingtalkPickedConversationIds(installation.config).includes(target);
   },
 
   ownsThread(installation, thread) {
     if (!this.matchesThread(installation, thread)) {
       return false;
     }
-    return dingtalkSelection(installation.config) === "pick";
+    return Boolean(binding(installation).prefix) || dingtalkSelection(installation.config) === "pick";
   },
 
   capabilities(installation) {
@@ -127,15 +143,16 @@ export const dingtalkChatDriver: ChannelDriver = {
   },
 
   async stopInstallation(installation, host) {
+    releaseDwsClient(installation);
     host.livePush?.stop(installation.id);
   },
 
   async mountCatalogStreams(installation, host, env, members) {
-    const conversations = dingtalkConversationsFromCatalog(members);
+    const conversations = dingtalkConversationsFromCatalog(ownMembers(installation, members));
     if (conversations.length === 0) {
       return;
     }
-    await mountConversations(host, installation, conversations, clientFor(env));
+    await mountConversations(host, installation, conversations, clientFor(env, installation));
   },
 
   locales() {
@@ -148,11 +165,18 @@ export const dingtalkChatDriver: ChannelDriver = {
 
   installCatalog() {
     return {
+      identity: { mode: "isolated" as const },
       title: "catalog.title",
       channel_label: "catalog.channelLabel",
       description: "catalog.description",
       credential_hint: "catalog.credentialHint",
       fields: [
+        {
+          key: "profile",
+          label: "field.profile",
+          description: "field.profile.description",
+          required: false,
+        },
         {
           key: "sync_mode",
           label: "field.syncMode",
@@ -189,6 +213,8 @@ export const dingtalkChatDriver: ChannelDriver = {
         },
         {
           key: "conversation_ids",
+          options_depends_on: ["profile", "kinds"],
+          dynamic_options: true,
           label: "field.conversationIds",
           required: true,
           multiple: true,
@@ -201,6 +227,7 @@ export const dingtalkChatDriver: ChannelDriver = {
       prerequisites: [
         {
           kind: "local_service" as const,
+          visible_when: { field: "profile", value: "" },
           key: "dws",
           label: "prereq.dws",
           required: true,
@@ -244,31 +271,33 @@ export const dingtalkChatDriver: ChannelDriver = {
 
   presentInstall(installation) {
     const config = installation.config;
+    const detail = typeof config.profile === "string" && config.profile
+      ? { literal: config.profile } : { key: "present.shared" };
     const selection = dingtalkSelection(config);
     const conversationIds = dingtalkPickedConversationIds(config);
     if (selection === "recent") {
-      return { label: dingtalkRecentLabel(config), detail: { literal: "cli" } };
+      return { label: dingtalkRecentLabel(config), detail };
     }
     if (selection === "all") {
-      return { label: dingtalkAllLabel(config), detail: { literal: "cli" } };
+      return { label: dingtalkAllLabel(config), detail };
     }
     const names = pickedConversationNames(config, conversationIds);
     if (conversationIds.length > 1) {
       return {
         label: { key: "present.pickedCount", params: { count: conversationIds.length } },
-        detail: { literal: "cli" },
+        detail,
       };
     }
     return {
       label: {
         literal: names[0] ?? conversationIds[0] ?? installation.id,
       },
-      detail: { literal: "cli" },
+      detail,
     };
   },
 
   async resolveStreams(installation, host, env, options?: ResolveStreamsOptions) {
-    const client = await clientFor(env);
+    const client = await clientFor(env, installation);
     const mounted = conversationsFromStreams(
       host.get("connectors").listStreams(installation.id),
     );
@@ -280,8 +309,8 @@ export const dingtalkChatDriver: ChannelDriver = {
         known: mergeKnown(
           dingtalkConversationsFromThreads(options?.threads ?? [], (thread) =>
             this.matchesThread(installation, thread),
-          ),
-          dingtalkConversationsFromCatalog(options?.catalog ?? []),
+          ).map(item => ({ ...item, conversation_id: nativeTarget(installation, item.conversation_id)! })),
+          dingtalkConversationsFromCatalog(ownMembers(installation, options?.catalog ?? [])),
           mounted,
         ),
         discover: dingtalkStreamDiscover(selection, options?.discover === true),
@@ -292,46 +321,44 @@ export const dingtalkChatDriver: ChannelDriver = {
 
   async bindSyncSource(installation, host, env) {
     const selection = dingtalkSelection(installation.config);
-    const client = await clientFor(env);
+    const client = await clientFor(env, installation);
     if (selection === "pick") {
       const conversations = await resolveDingTalkConversationTargets(
         installation.config,
         client,
       );
-      return createDingTalkPickedSyncSource(conversations);
+      return scopedDirectory(installation, createDingTalkPickedSyncSource(conversations));
     }
     const kinds = dingtalkKinds(installation.config);
     if (selection === "recent") {
-      return createDingTalkRecentSyncSource(client, kinds);
+      return scopedDirectory(installation, createDingTalkRecentSyncSource(client, kinds));
     }
-    return createDingTalkSyncSource(client, kinds);
+    return scopedDirectory(installation, createDingTalkSyncSource(client, kinds));
   },
 
   async resolveThreadStream(installation, thread, host, env) {
-    if (!this.matchesThread(installation, thread)) {
-      throw new ChannelDriverError(
-        "unsupported_channel",
-        "DingTalk installation does not include this conversation",
-      );
+    const target = nativeTarget(installation, thread.target);
+    if (!target || !this.matchesThread(installation, thread)) {
+      throw new ChannelDriverError("unsupported_channel", "Thread outside this connection");
     }
-    const client = await clientFor(env);
+    const client = await clientFor(env, installation);
     const mounted = conversationsFromStreams(
       host.get("connectors").listStreams(installation.id),
-    ).find((conversation) => conversation.conversation_id === thread.target);
-    const described = client.describeConversation(thread.target);
+    ).find((conversation) => conversation.conversation_id === target);
+    const described = client.describeConversation(target);
     const known = [mounted, described].find(hasConversationRouting);
     const picked = dingtalkSelection(installation.config) === "pick" && !known
       ? (await resolveDingTalkConversationTargets(installation.config, client))
-        .find((conversation) => conversation.conversation_id === thread.target)
+        .find((conversation) => conversation.conversation_id === target)
       : known;
     const streams = await mountConversations(
       host,
       installation,
       [
         {
-          conversation_id: thread.target,
+          conversation_id: target,
           name:
-            conversationName(installation.config, thread.target) ??
+            conversationName(installation.config, target) ??
             picked?.name ??
             mounted?.name ??
             described?.name,
@@ -347,7 +374,7 @@ export const dingtalkChatDriver: ChannelDriver = {
       requireConnectorStream(
         host.get("connectors"),
         installation.id,
-        dingtalkStreamKey(thread.target),
+        dingtalkStreamKey(target),
       )
     );
   },
@@ -356,7 +383,7 @@ export const dingtalkChatDriver: ChannelDriver = {
     await this.resolveThreadStream(installation, thread, host, env);
     const egress = host.get("egress").get(
       installation.id,
-      dingtalkStreamKey(thread.target),
+      dingtalkStreamKey(nativeTarget(installation, thread.target)!),
     );
     if (!egress) {
       throw new ChannelDriverError(
@@ -377,14 +404,14 @@ export const dingtalkChatDriver: ChannelDriver = {
 
   async resolveConversationLabels(installation, threads, env) {
     const labels = new Map<string, string>();
-    const wanted = threads.filter((thread) => thread.source === DINGTALK_SOURCE);
+    const wanted = threads.filter((thread) => this.matchesThread(installation, thread));
     const ids = dingtalkPickedConversationIds(installation.config);
     const names = pickedConversationNames(installation.config, ids);
     if (ids.length > 0 && names.length === ids.length) {
       for (let index = 0; index < ids.length; index += 1) {
         const name = names[index]?.replace(/\s+/g, " ").trim();
         if (name) {
-          labels.set(`${DINGTALK_SOURCE}:${ids[index]}`, name);
+          labels.set(`${DINGTALK_SOURCE}:${binding(installation).prefix}${ids[index]}`, name);
         }
       }
     }
@@ -394,12 +421,12 @@ export const dingtalkChatDriver: ChannelDriver = {
     if (missing.length === 0) {
       return labels;
     }
-    const client = dwsClientFor({ env });
+    const client = clientFor(env, installation);
     if (!client) {
       return labels;
     }
     for (const thread of missing.slice(0, 24)) {
-      const name = client.describeConversation(thread.target)?.name?.replace(/\s+/g, " ").trim();
+      const name = client.describeConversation(nativeTarget(installation, thread.target)!)?.name?.replace(/\s+/g, " ").trim();
       if (name) {
         labels.set(`${DINGTALK_SOURCE}:${thread.target}`, name);
       }
@@ -414,16 +441,16 @@ export const dingtalkChatDriver: ChannelDriver = {
     }
     let unread: Awaited<ReturnType<DingTalkImClient["listUnread"]>> = [];
     try {
-      unread = await clientFor(env).listUnread();
+      unread = await clientFor(env, installation).listUnread();
     } catch {
       return attention;
     }
     const byId = new Map(unread.map((item) => [item.conversation_id, item]));
     for (const thread of threads) {
-      if (thread.source !== DINGTALK_SOURCE) {
+      if (!this.matchesThread(installation, thread)) {
         continue;
       }
-      const row = byId.get(thread.target);
+      const row = byId.get(nativeTarget(installation, thread.target)!);
       if (!row) {
         continue;
       }
@@ -437,18 +464,38 @@ export const dingtalkChatDriver: ChannelDriver = {
   },
 
   async ackAttention(installation, thread, ack, _host, env) {
-    if (thread.source !== DINGTALK_SOURCE || !this.capabilities(installation).attention) {
+    if (!this.matchesThread(installation, thread) || !this.capabilities(installation).attention) {
       return;
     }
     try {
+      if (binding(installation).prefix && ack.last_read_external_id &&
+          !ack.last_read_external_id.startsWith(thread.target + ":")) return;
       const messageId = dingtalkChannelMessageId(thread.target, ack.last_read_external_id);
-      await clientFor(env).markRead({
-        conversation_id: thread.target,
+      await clientFor(env, installation).markRead({
+        conversation_id: nativeTarget(installation, thread.target)!,
         ...(messageId ? { message_id: messageId } : {}),
       });
     } catch {
       // Leaving the badge is safer than failing the open.
     }
+  },
+
+  async listCatalogFieldOptionsPage({ env, field, query, cursor, limit = 50, values }) {
+    if (field !== "conversation_ids") return { options: [] };
+    const profile = profileName(values?.profile);
+    const client = dwsClientFor({ env, profile, expectedRef: profile ? bindingRef(profile, profile) : undefined });
+    const kinds = Array.isArray(values?.kinds) ? values.kinds : String(values?.kinds ?? "").split(",").filter(Boolean);
+    const search = query?.trim().toLowerCase();
+    const options = (await client.listAllConversations()).flatMap(item => {
+      const kind = item.chat_mode === "p2p" ? "p2p" : "group";
+      const label = item.name?.trim() || item.conversation_id;
+      if (kinds.length && !kinds.includes(kind)) return [];
+      if (search && ![label, item.conversation_id].some(v => v.toLowerCase().includes(search))) return [];
+      return [{ value: item.conversation_id, label, kind, title: item.name }];
+    });
+    const offset = Number(cursor ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("Invalid directory cursor");
+    return { options: options.slice(offset, offset + limit), next_cursor: offset + limit < options.length ? String(offset + limit) : undefined };
   },
 
   async listCatalogFieldOptions({ env }) {
@@ -469,11 +516,13 @@ export const dingtalkChatDriver: ChannelDriver = {
   },
 };
 
-function clientFor(env: NodeJS.ProcessEnv): DingTalkImClient {
+function clientFor(env: NodeJS.ProcessEnv, installation: ConnectorInstallation): DingTalkImClient {
+  const { profile, ref } = binding(installation);
   return dwsClientFor({
+    profile, expectedRef: ref,
     command: env.REGENIC_DWS_CLI,
     env,
-  });
+  }, installation);
 }
 
 async function mountConversations(
@@ -504,6 +553,7 @@ async function mountConversations(
     await host.plugin(dingtalkChatPlugin, {
       installation_id: installation.id,
       org_id: installation.org_id,
+      prefix: binding(installation).prefix,
       conversations: missing,
       client,
     });

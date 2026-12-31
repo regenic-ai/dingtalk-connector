@@ -137,7 +137,10 @@ export class DwsCliClient implements DingTalkImClient {
   private readonly known = new Map<string, DingTalkConversation>();
   private selfIds: string[] | undefined;
 
-  constructor(private readonly options: DwsRunOptions = {}) {}
+  private readonly options: DwsRunOptions;
+  constructor(options: DwsRunOptions = {}) {
+    this.options = { ...options };
+  }
 
   async listMessages(input: DingTalkHistoryRequest): Promise<DingTalkHistoryPage> {
     const args = [
@@ -419,39 +422,42 @@ export async function probeDwsAuth(options: DwsRunOptions = {}): Promise<DwsAuth
   }
 }
 
-let shared: DwsCliClient | undefined;
-let sharedKey = "";
+// Peer routing and the self lookup belong to one installation generation.
+type ClientOwner = { org_id: string; id: string; updated_at?: string };
+const clients = new Map<string, { key: string; client: DwsCliClient }>();
 let runOverride: DwsRunOptions | undefined;
+
+function ownerKey(owner: ClientOwner): string {
+  return JSON.stringify([owner.org_id, owner.id]);
+}
+
+export function releaseDwsClient(owner: ClientOwner): void {
+  clients.delete(ownerKey(owner));
+}
 
 export function setDwsRunOptionsForTests(options?: DwsRunOptions): void {
   runOverride = options;
-  shared = undefined;
-  sharedKey = "";
+  clients.clear();
 }
 
 export function resetDwsClientsForTests(): void {
-  shared = undefined;
-  sharedKey = "";
-  runOverride = undefined;
+  setDwsRunOptionsForTests();
 }
 
-export function dwsClientFor(options: DwsRunOptions = {}): DingTalkImClient {
-  const merged: DwsRunOptions = {
-    ...options,
-    ...runOverride,
-    command: runOverride?.command ?? options.command,
-    spawn: runOverride?.spawn ?? options.spawn,
+export function dwsClientFor(options: DwsRunOptions = {}, owner?: ClientOwner): DingTalkImClient {
+  const merged = {
+    ...options, ...runOverride,
     env: { ...options.env, ...runOverride?.env },
   };
-  if (merged.spawn) {
-    return new DwsCliClient(merged);
-  }
-  const key = `${merged.command ?? ""}\u0000${merged.env?.REGENIC_DWS_CLI ?? ""}`;
-  if (!shared || sharedKey !== key) {
-    shared = new DwsCliClient(merged);
-    sharedKey = key;
-  }
-  return shared;
+  // Catalog discovery has no owner and must never seed installation routing.
+  if (!owner || merged.spawn) return new DwsCliClient(merged);
+  const id = ownerKey(owner);
+  const key = JSON.stringify([owner.updated_at, merged.command, merged.env.REGENIC_DWS_CLI, merged.profile, merged.expectedRef]);
+  const existing = clients.get(id);
+  if (existing?.key === key) return existing.client;
+  const client = new DwsCliClient(merged);
+  clients.set(id, { key, client });
+  return client;
 }
 
 function sendBodyArgs(input: DingTalkSendInput): { args: string[]; files: DingTalkSendFile[] } {

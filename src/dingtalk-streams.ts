@@ -29,14 +29,16 @@ export function createDingTalkStreams(
   client: DingTalkImClient,
   _pageSize?: number,
   now?: () => string,
+  prefix = "",
 ): ConnectorStream[] {
   return conversations.map((conversation) => ({
     stream_key: dingtalkStreamKey(conversation.conversation_id),
-    thread_id: `${DINGTALK_SOURCE}:${conversation.conversation_id}`,
+    thread_id: `${DINGTALK_SOURCE}:${prefix}${conversation.conversation_id}`,
     label: conversation.name ?? conversation.conversation_id,
     pace: { ...DINGTALK_STREAM_PACE },
     connector: new DingTalkChatPollConnector(client, {
       connector_id: installation.id,
+      prefix,
       org_id: installation.org_id,
       conversation_id: conversation.conversation_id,
       conversation_name: conversation.name,

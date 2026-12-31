@@ -7,6 +7,9 @@ export const dingtalkLocaleTables = defineLocaleTables({
     "catalog.description":
       "Install once. Starts with recently active conversations and your current work. Pick specific chats, or sync every conversation later. History and replies go through dws, signed in as you.",
     "catalog.credentialHint": "dws (user login)",
+    "present.shared": "Shared CLI login",
+    "field.profile": "DWS profile (corpId:userId)",
+    "field.profile.description": "Use a signed-in profile. Leave blank for shared login. To change accounts, add a connection.",
     "field.syncMode": "Check frequency",
     "option.syncMode.conversation": "Open chat first (recommended)",
     "option.syncMode.balanced": "Balanced",
@@ -53,6 +56,9 @@ export const dingtalkLocaleTables = defineLocaleTables({
     "catalog.description":
       "装一次即可。先同步最近活跃的会话和当前工作。也可以自选，或之后改为全部会话。历史和回复经 dws，以你的登录身份读取。",
     "catalog.credentialHint": "dws（用户登录）",
+    "present.shared": "共用默认登录",
+    "field.profile": "钉钉 DWS 账号（corpId:userId）",
+    "field.profile.description": "填写已登录的配置，留空共用默认登录。更换身份请新增连接。",
     "field.syncMode": "检查频率",
     "option.syncMode.conversation": "当前会话优先（推荐）",
     "option.syncMode.balanced": "均衡",

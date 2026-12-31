@@ -40,3 +40,11 @@ export REGENIC_CHANNEL_PLUGIN="$PWD"
 - 已观察到的最近会话字段 `conversationId`、`latestMessageTime`、`name`、`nameKnown`、`type` 可通过 `type: "direct"` 判定单聊，但没有接收方 ID。`singleChat: true` 同样不补接收方 ID。这种单聊用 `--group <会话ID>` 读取和回复，不把消息发送人当成对方，也不猜测 userId。已经拿到对方 userId 时，读取和回复仍用 `--user`。
 - 会话详情也确认不了类型时，会明确报不支持，不读取历史、不发送，也不会猜 ID。
 - 会话发现或认证状态检查失败会明确报错，不会伪装成空会话列表或“未登录”。
+
+## 连接身份
+
+从 `dws profile list` 选择精确的 `corpId:userId`，在新增连接时填写。需要支持 `--profile` 和 `auth status --readonly --format json` 的 DWS。连接器逐次核对企业及用户 ID，拒绝别名或单独的企业 ID。参见 [DWS 官方说明](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli)。
+
+留空沿用共享登录。旧记录和游标保持不变，不自动归入新账号。独立连接按安装实例区分会话、消息和访问范围，目录、同步、发送和媒体操作固定使用指定配置。更换身份请新增连接。撤权或绑定不匹配时请恢复原登录，避免在运行中重命名或替换配置。
+
+本地测试使用模拟 CLI。部署时配合 [Regenic 核心更新](https://github.com/regenic-ai/regenic/pull/574)，并用测试账号验证登录、历史同步、发送和附件。
