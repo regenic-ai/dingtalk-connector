@@ -21,6 +21,7 @@ const IMAGE_MEDIA = new Set(["image/png", "image/jpeg", "image/gif", "image/webp
 
 export interface DingTalkChatEgressOptions {
   installation_id: string;
+  scope_id?: string;
   conversation_id: string;
   chat_mode?: DingTalkChatMode;
   peer_user_id?: string;
@@ -41,6 +42,10 @@ export class DingTalkChatEgress implements EgressAdapter {
   async send(intent: SendIntent): Promise<DeliveryReceipt> {
     if (intent.installation_id !== this.options.installation_id) {
       throw new DingTalkCliError("Send intent installation does not match the DingTalk adapter");
+    }
+    const scope = intent.target?.scope_id;
+    if (scope !== undefined && scope !== (this.options.scope_id ?? this.options.conversation_id)) {
+      throw new DingTalkCliError("Send target does not match the bound conversation");
     }
     const parts = outgoingPartsFromContent(intent.content);
     if (!parts.text && parts.images.length === 0 && parts.files.length === 0) {

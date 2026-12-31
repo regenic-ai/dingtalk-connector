@@ -71,7 +71,9 @@ test("verified bindings survive reload, namespace history and never change sende
     assert.equal(record.external_id, thread.target + ":om_same");
     const egress = await driver.bindEgress(row, thread, host, {});
     const intent = { installation_id: row.id, content: [{ role: "body", media_type: "text/plain", text: "hello" }] };
-    await egress.send(intent);
+    await assert.rejects(egress.send({ ...intent, target: { scope_id: "oc_same" } }), /bound conversation/);
+    await assert.rejects(egress.send({ ...intent, target: { scope_id: thread.target.replace(row.id, other.id) } }), /bound conversation/);
+    await egress.send({ ...intent, target: { scope_id: thread.target } });
     return { record, thread, egress, intent };
   }));
   assert.deepEqual(sends.sort(), ["corp:a", "corp:b"]);

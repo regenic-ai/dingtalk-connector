@@ -54,6 +54,7 @@ export const dingtalkChatPlugin = definePlugin<DingTalkChatPluginConfig>({
           config.installation_id,
           new DingTalkChatEgress(config.client, {
             installation_id: config.installation_id,
+            scope_id: (config.prefix ?? "") + conversationId,
             conversation_id: conversationId,
             chat_mode: conversation?.chat_mode,
             peer_user_id: conversation?.peer_user_id,
